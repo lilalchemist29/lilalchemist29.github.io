@@ -465,6 +465,19 @@ label:has(> input[type="file"]){position:relative}
 .bar-row .p-stock{font-weight:750;font-size:18px;text-align:right;min-width:56px}
 .bar-row .p-stock small{display:block;font-size:12px;color:var(--muted);font-weight:500}
 .bar-row .acts{display:flex;gap:6px}
+/* Combo boxes (pick N of the chosen items) */
+.box-picks{display:flex;flex-direction:column;gap:8px}
+.box-pick{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:8px 10px;background:var(--surface-2)}
+.box-pick.on{border-color:var(--fudge,#621813);background:var(--banana-soft,#FBEFCB)}
+.box-pick b{font-size:16px}
+.box-pick small{color:var(--muted);font-size:13px}
+.box-pick .bx-step{grid-row:1/3;grid-column:2;display:flex;align-items:center;gap:8px}
+.box-pick .bx-step button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:20px;font-weight:700;color:var(--ink)}
+.box-pick .bx-step button:disabled{opacity:.35}
+.box-pick .bx-step b{min-width:22px;text-align:center;font-size:20px}
+.box-count{display:flex;justify-content:space-between;align-items:baseline;font-weight:700}
+.box-count .done{color:var(--ok)}
+.box-elig{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px}
 @media (max-width: 860px){ .bar-cols{grid-template-columns:1fr} }
 .l-time small.l-by{display:block;font-size:11px;font-weight:700;color:var(--muted)}
 .l-time small.l-by.expeditor{color:var(--teal-strong)}
@@ -885,8 +898,18 @@ function stockOf(p, vid){
 }
 const fromPrice = p => hasVariants(p) ? Math.min(...p.variants.map(v => Number(v.price) || 0)) : Number(p.price) || 0;
 const itemLabel = (p, v, addons) => (p ? p.name : "") + (v ? ` (${v.label})` : "") + (addons && addons.length ? " + " + addons.map(a => a.label).join(", ") : "");
-const lineKey = l => [l.id, l.vid || "", (l.addons || []).map(a => a.id).sort().join(",")].join("|");
+const lineKey = l => [l.id, l.vid || "", (l.addons || []).map(a => a.id).sort().join(","), (l.box || []).map(b => b.pid + ":" + b.n).sort().join(",")].join("|");
 const inCart = (id, vid) => S.cart.filter(x => x.id === id && (vid === undefined || (x.vid || "") === (vid || ""))).reduce((a, l) => a + l.qty, 0);
+/* Combo boxes: one price for a box of N, filled with any mix of the chosen items (each piece comes out of that item's stock) */
+const isBox = p => !!p && p.kind === "box";
+const boxSize = p => Math.max(1, Number(p && p.size) || 4);
+const boxItemOk = q => !!q && !isBar(q) && !isBox(q) && !hasOptions(q);
+const boxElig = p => (p.items || []).map(id => S.products[id]).filter(boxItemOk);
+const inBoxes = id => S.cart.reduce((a, l) => a + (l.box ? l.qty * l.box.filter(b => b.pid === id).reduce((s, b) => s + b.n, 0) : 0), 0);
+const freeOf = id => stockOf(S.products[id]) - inCart(id) - inBoxes(id);
+const boxLeft = p => Math.max(0, Math.floor(boxElig(p).reduce((a, q) => a + Math.max(0, freeOf(q.id)), 0) / boxSize(p)));
+const boxTotal = p => Math.max(0, Math.floor(boxElig(p).reduce((a, q) => a + Math.max(0, stockOf(q)), 0) / boxSize(p)));
+const boxName = (p, picks) => `${p.name} (${picks.map(b => `${b.n} ${b.name}`).join(", ")})`;
 const cartCount = () => S.cart.reduce((a, l) => a + l.qty, 0);
 /* Discounts: {type: "amt" | "pct", value} */
 function discAmt(base, d){ if (!d || !(Number(d.value) > 0)) return 0; return round2(Math.min(base, d.type === "pct" ? base * Number(d.value) / 100 : Number(d.value))); }
@@ -1502,6 +1525,16 @@ function viewSell(){
   S.cart = S.cart.filter(l => S.products[l.id] && (!l.vid || variantOf(S.products[l.id], l.vid)) && (!!l.vid === hasVariants(S.products[l.id])));
   const rem = {};
   S.cart.forEach(l => {
+    if (isBox(S.products[l.id])) {
+      const p = S.products[l.id], ok = new Set(boxElig(p).map(q => q.id));
+      l.box = (l.box || []).filter(b => ok.has(b.pid) && b.n > 0).map(b => ({pid: b.pid, name: S.products[b.pid].name, n: b.n}));
+      l.price = round2(Number(p.price) || 0); l.addons = []; l.name = boxName(p, l.box);
+      if (l.box.reduce((a, b) => a + b.n, 0) !== boxSize(p)) { l.qty = 0; return; }
+      l.box.forEach(b => { const k = b.pid + "|"; if (rem[k] == null) rem[k] = stockOf(S.products[b.pid]); });
+      l.qty = Math.max(0, Math.min(l.qty, ...l.box.map(b => Math.floor(Math.max(0, rem[b.pid + "|"]) / b.n))));
+      l.box.forEach(b => { rem[b.pid + "|"] -= l.qty * b.n; });
+      return;
+    }
     const p = S.products[l.id], v = l.vid ? variantOf(p, l.vid) : null, k = l.id + "|" + (l.vid || "");
     const valid = (l.addons || []).filter(a => hasAddons(p) && p.addons.some(x => x.id === a.id)).map(a => p.addons.find(x => x.id === a.id));
     l.addons = valid.map(a => ({id: a.id, label: a.label, price: Number(a.price) || 0}));
@@ -1543,7 +1576,7 @@ function viewSell(){
 }
 const tapToggles = () => cfg().tapMode !== "add";
 function tileHTML(p){
-  const opt = hasOptions(p), stock = isBar(p) ? barCups(p) : stockOf(p), c = inCart(p.id), avail = stock - c;
+  const box = isBox(p), opt = hasOptions(p) || box, stock = isBar(p) ? barCups(p) : box ? boxTotal(p) : stockOf(p), c = inCart(p.id), avail = box ? boxLeft(p) : stock - c - inBoxes(p.id);
   const out = stock <= 0 && !c, full = !out && avail <= 0, low = !out && avail > 0 && avail <= lowAt(p);
   const label = out ? "Sold out" : full ? "All in this order" : low ? `Only ${avail} left` : `${avail} left`;
   const removable = c && tapToggles() && !opt;
@@ -1553,7 +1586,7 @@ function tileHTML(p){
     <span class="t-name">${esc(p.name)}</span>
     <span class="t-price num">${price}</span>
     ${hasVendors() && (p.vendor || HOUSE) !== HOUSE ? `<span class="t-seller" style="--v:${vendorColor(p.vendor)}"><i></i>${esc(vendorName(p.vendor))}</span>` : ""}
-    <span class="t-stock ${low || full ? "low" : ""}">${label}</span>${removable ? `<span class="t-hint">Tap again to remove</span>` : opt && !out && !full ? `<span class="t-hint">${isBar(p) ? "Choose base & mix-ins" : hasVariants(p) ? "Choose size" : "Add-ons available"}</span>` : ""}</button>`;
+    <span class="t-stock ${low || full ? "low" : ""}">${label}</span>${removable ? `<span class="t-hint">Tap again to remove</span>` : opt && !out && !full ? `<span class="t-hint">${box ? `Pick ${boxSize(p)}` : isBar(p) ? "Choose base & mix-ins" : hasVariants(p) ? "Choose size" : "Add-ons available"}</span>` : ""}</button>`;
 }
 function ticketHTML(){
   const sum = cartSum(), total = sum.total, n = cartCount(), now = payNow();
@@ -1594,6 +1627,7 @@ function ticketHTML(){
 function addToCart(id){
   const p = S.products[id]; if (!p) return;
   if (isBar(p)) { openBarChooser(p); return; }
+  if (isBox(p)) { openBoxChooser(p); return; }
   if (hasOptions(p)) { openChooser(p); return; }
   const at = S.cart.findIndex(x => x.id === id);
   if (at >= 0 && tapToggles()) {
@@ -1606,7 +1640,7 @@ function addToCart(id){
     });
     return;
   }
-  const avail = stockOf(p) - inCart(id);
+  const avail = stockOf(p) - inCart(id) - inBoxes(id);
   if (avail <= 0) { toast(`No more ${p.name} in stock.`, "bad"); return; }
   const l = S.cart.find(x => x.id === id);
   if (l) l.qty++; else S.cart.push({id, name: p.name, price: Number(p.price) || 0, qty: 1, addons: []});
@@ -1679,10 +1713,42 @@ function openBarChooser(p){
     draw();
   }});
 }
+/* Combo box: pick exactly N pieces from the box's items */
+function openBoxChooser(p){
+  const N = boxSize(p), price = round2(Number(p.price) || 0), pick = {};
+  openModal(mHead(esc(p.name)) + `<div class="m-body" id="ch"></div>`, {onMount(m){
+    const draw = () => {
+      const elig = boxElig(p), got = Object.values(pick).reduce((a, n) => a + n, 0);
+      const rows = elig.length ? elig.map(q => { const n = pick[q.id] || 0, left = freeOf(q.id) - n;
+        return `<div class="box-pick ${n ? "on" : ""}"><b>${esc(q.name)}</b><small>${left <= 0 && !n ? "Sold out" : left + " left"}</small>
+          <span class="bx-step"><button type="button" data-bx="${esc(q.id)}" data-d="-1" aria-label="One less ${esc(q.name)}" ${n ? "" : "disabled"}>−</button><b class="num" aria-live="polite">${n}</b><button type="button" data-bx="${esc(q.id)}" data-d="1" aria-label="One more ${esc(q.name)}" ${got >= N || left <= 0 ? "disabled" : ""}>+</button></span></div>`; }).join("")
+        : `<p class="note">No items are set for this box yet. The admin picks them in Stock → Combo boxes.</p>`;
+      const picks = elig.filter(q => pick[q.id]).map(q => ({pid: q.id, name: q.name, n: pick[q.id]}));
+      $("#ch", m).innerHTML = `<p class="note">${peso(price)} for a box of ${N}: any mix of the choices below.</p>
+        <div class="box-count"><span>Pick ${N}</span><span class="${got === N ? "done" : ""}">${got} of ${N} picked</span></div>
+        <div class="box-picks">${rows}</div>
+        ${got ? `<button type="button" class="link" data-bx-clear style="align-self:flex-start">Start over</button>` : ""}
+        <button class="btn banana big" id="ch-add" ${got === N ? "" : "disabled"}>${got === N ? `Add box · ${picks.map(b => `${b.n} ${esc(b.name)}`).join(", ")} · ${peso(price)}` : `Pick ${N - got} more`}</button>`;
+      $("#ch-add", m).onclick = () => {
+        if (got !== N) return;
+        const line = {id: p.id, qty: 1, price, addons: [], box: picks, name: boxName(p, picks)};
+        const same = S.cart.find(x => lineKey(x) === lineKey(line));
+        if (same) same.qty += 1; else S.cart.push(line);
+        closeModal(); render();
+      };
+    };
+    m.addEventListener("click", e => {
+      const b = e.target.closest("[data-bx]"); if (b && !b.disabled) { const id = b.dataset.bx; pick[id] = Math.max(0, (pick[id] || 0) + Number(b.dataset.d)); if (!pick[id]) delete pick[id]; draw(); }
+      if (e.target.closest("[data-bx-clear]")) { Object.keys(pick).forEach(k => delete pick[k]); draw(); }
+    });
+    draw();
+  }});
+}
 function changeQty(key, d){
   const l = S.cart.find(x => lineKey(x) === key); if (!l) return;
+  if (d > 0 && l.box) { const short = l.box.find(b => freeOf(b.pid) < b.n); if (short) { toast(`Not enough ${short.name} left for another box.`, "bad"); return; } l.qty += 1; render(); return; }
   if (d > 0 && isBar(S.products[l.id])) { const p = S.products[l.id], ids = lineMixes(l), bad = ids.map(id => mixOf(p, id)).find(a => !a || mixInCart(l.id, a.id) >= (Number(a.stock) || 0)); if (!ids.length || bad !== undefined) { toast(`No more ${bad ? bad.label : "of that mix-in"} left.`, "bad"); return; } }
-  if (d > 0) { const p = S.products[l.id]; if (p && inCart(l.id, hasVariants(p) ? l.vid : undefined) >= stockOf(p, l.vid || null)) { toast(`No more ${p.name}${l.vid ? " (" + (variantOf(p, l.vid) || {}).label + ")" : ""} in stock.`, "bad"); return; } }
+  if (d > 0) { const p = S.products[l.id]; if (p && inCart(l.id, hasVariants(p) ? l.vid : undefined) + (hasVariants(p) ? 0 : inBoxes(l.id)) >= stockOf(p, l.vid || null)) { toast(`No more ${p.name}${l.vid ? " (" + (variantOf(p, l.vid) || {}).label + ")" : ""} in stock.`, "bad"); return; } }
   l.qty += d;
   if (l.qty <= 0) S.cart = S.cart.filter(x => x !== l);
   render();
@@ -2121,9 +2187,11 @@ function openQR(due, onPaid, title){
 async function finalize(pay){
   const sum = cartSum();
   const items = S.cart.map(l => { const p = S.products[l.id] || {}, v = p.vendor || HOUSE, vr = l.vid ? variantOf(p, l.vid) : null;
-    return {pid: l.id, vid: l.vid || null, vlabel: vr ? vr.label : "", addons: l.addons || [], name: l.name, price: l.price, qty: l.qty, disc: l.disc || null, vendor: v, vendorName: vendorName(v)}; });
+    return Object.assign({pid: l.id, vid: l.vid || null, vlabel: vr ? vr.label : "", addons: l.addons || [], name: l.name, price: l.price, qty: l.qty, disc: l.disc || null, vendor: v, vendorName: vendorName(v)}, l.box ? {box: l.box.map(b => ({pid: b.pid, name: b.name, n: b.n}))} : {}); });
+  /* What actually comes out of stock: a combo box takes its pieces from each item inside it */
+  const stockItems = items.flatMap(it => it.box ? it.box.map(b => ({pid: b.pid, vid: null, addons: [], qty: b.n * it.qty})) : [it]);
   const need = {};
-  items.forEach(it => { const k = it.pid + "|" + (it.vid || ""); need[k] = (need[k] || 0) + it.qty; });
+  stockItems.forEach(it => { const k = it.pid + "|" + (it.vid || ""); need[k] = (need[k] || 0) + it.qty; });
   for (const k in need) {
     const [pid, vid] = k.split("|"), p = S.products[pid];
     if (p && stockOf(p, vid || null) < need[k]) { toast(`Only ${stockOf(p, vid || null)} ${itemLabel(p, vid ? variantOf(p, vid) : null)} left. Adjust the order first.`, "bad"); return false; }
@@ -2150,9 +2218,9 @@ async function finalize(pay){
   try {
     await put("orders", id, order);
     const moves = [], byProd = {};
-    items.forEach(it => { (byProd[it.pid] = byProd[it.pid] || []).push(it); });
+    stockItems.forEach(it => { (byProd[it.pid] = byProd[it.pid] || []).push(it); });
     for (const pid in byProd) {
-      const p = S.products[pid]; if (!p) continue;
+      const p = S.products[pid]; if (!p || isBox(p)) continue;
       if (isBar(p)) {
         let cur = p;
         for (const it of byProd[pid]) { const r = barAdjust(cur, it.vid, lineMixes(it), -it.qty, "sale", order.no); cur = r.data; moves.push(...r.moves); }
@@ -2698,6 +2766,11 @@ function openVoid(o){
           await put("orders", o.id, Object.assign({}, o, {status: "void", voidReason: why.value.trim(), voidAt: Date.now()}));
           const moves = [];
           for (const it of o.items) {
+            if (it.box) {
+              for (const b of it.box) { const q = S.products[b.pid]; if (!q || hasVariants(q)) continue; const from = Number(q.stock) || 0, back = b.n * it.qty;
+                await put("products", q.id, Object.assign({}, q, {stock: from + back})); moves.push({type: "void", pid: q.id, name: q.name, from, to: from + back, delta: back, ref: o.no, note: why.value.trim()}); }
+              continue;
+            }
             const p = S.products[it.pid]; if (!p) continue;
             if (isBar(p)) { const r = barAdjust(p, it.vid, lineMixes(it), it.qty, "void", o.no, why.value.trim()); await put("products", p.id, r.data); moves.push(...r.moves); continue; }
             if (hasVariants(p) && it.vid && variantOf(p, it.vid)) {
@@ -2803,7 +2876,7 @@ function viewDash(){
   const maxQ = Math.max(1, ...best.map(b => b.qty));
 
   const watch = [];
-  productList().filter(p => (VF === "all" || (p.vendor || HOUSE) === VF) && p.active !== false).forEach(p => {
+  productList().filter(p => !isBox(p) && (VF === "all" || (p.vendor || HOUSE) === VF) && p.active !== false).forEach(p => {
     if (isBar(p)) (p.addons || []).forEach(a => { const st = Number(a.stock) || 0; if (st <= lowAt(p)) watch.push({name: mixName(p, a), st}); });
     if (hasVariants(p)) p.variants.forEach(v => { const st = Number(v.stock) || 0; if (st <= lowAt(p)) watch.push({name: itemLabel(p, v), st}); });
     else { const st = Number(p.stock) || 0; if (st <= lowAt(p)) watch.push({name: p.name, st}); }
@@ -2881,7 +2954,7 @@ function openCloseDay(){
 /* Stock */
 const expCanRestock = () => S.role === "expeditor" && cfg().expRestock !== false;
 function viewStock(){
-  const all = productList(), list = all.filter(p => !isBar(p)), bars = all.filter(isBar), exp = S.role === "expeditor";
+  const all = productList(), list = all.filter(p => !isBar(p) && !isBox(p)), bars = all.filter(isBar), boxes = all.filter(isBox), exp = S.role === "expeditor";
   const groups = {};
   list.forEach(p => { const c = p.category || "Other"; (groups[c] = groups[c] || []).push(p); });
   const stockCell = st => `<span class="p-stock num ${st <= 0 ? "diff-bad" : ""}">${st}<small>in stock</small></span>`;
@@ -2896,7 +2969,60 @@ function viewStock(){
     }).join("")}</div>`).join("")
     : `<div class="empty"><p>${exp ? "No items yet. The admin adds items to the menu." : "Your menu is empty. Add your first item, like banana pudding or a box of crinkles."}</p>${exp ? "" : `<button class="btn ink" data-act="new-item">Add item</button>`}</div>`;
   return `<section class="page"><div class="page-head"><h1>${exp ? "Stock" : "Stock & menu"}</h1>${exp ? "" : `<button class="btn ink" data-act="new-item">Add item</button>`}</div>
-    ${exp ? `<p class="summary">Use Restock after baking. Every restock is recorded in History with your role, for the admin to review.</p>` : ""}${body}${barSection(bars, exp)}</section>`;
+    ${exp ? `<p class="summary">Use Restock after baking. Every restock is recorded in History with your role, for the admin to review.</p>` : ""}${body}${boxSection(boxes, exp)}${barSection(bars, exp)}</section>`;
+}
+/* Stock tab: combo boxes (they have no stock of their own) */
+function boxSection(boxes, exp){
+  const title = `<div class="cat-title" style="--c:${catColor("Combo boxes")}"><i></i>Combo boxes</div>`;
+  if (!boxes.length) return exp ? "" : title + `<div class="card bar-card"><p class="note">Sell a box of several pieces for one price, like a box of 4 cookies the customer fills with any mix of flavors. Each piece comes out of that flavor’s own stock, so add the flavors as items first.</p><div><button class="btn ink" data-act="box-new">Add a combo box</button></div></div>`;
+  return title + `<div class="list">${boxes.map(p => { const el = boxElig(p);
+    return `<div class="prow" style="--c:${catColor("Combo boxes")}"><span class="dot"></span>
+      <span class="p-name">${esc(p.name)} ${p.active === false ? `<span class="pill hidden">Hidden</span>` : ""}<small class="num">${peso(p.price)} for ${boxSize(p)}, from ${el.length ? el.map(q => esc(q.name)).join(", ") : "no items yet"}</small></span>
+      <span class="p-stock num ${boxTotal(p) <= 0 ? "diff-bad" : ""}">${boxTotal(p)}<small>boxes</small></span>
+      <span class="p-price"></span>
+      <span class="acts">${exp ? "" : `<button class="btn ghost sm" data-act="box-edit" data-id="${esc(p.id)}">Edit</button>`}</span></div>`; }).join("")}</div>${exp ? "" : `<div style="margin:8px 0 4px"><button class="btn ghost sm" data-act="box-new">Add another combo box</button></div>`}`;
+}
+/* Add or edit a combo box: name, price, how many pieces, which items can go in */
+function openBoxEdit(p){
+  const isNew = !p, cand = productList().filter(boxItemOk);
+  const guess = cand.filter(q => /cookie/i.test((q.category || "") + " " + q.name)).map(q => q.id);
+  const D = {name: p ? p.name : "Cookie box of 4", price: p ? p.price : "", size: p ? boxSize(p) : 4, items: new Set(p ? p.items || [] : guess), active: p ? p.active !== false : true, vendor: p ? p.vendor : HOUSE};
+  openModal(mHead(isNew ? "Add a combo box" : "Edit " + esc(p.name)) + `<div class="m-body">
+    <label class="field"><span>Name on the Sell screen</span><input id="xn" value="${esc(D.name)}" placeholder="e.g. Cookie box of 4"></label>
+    ${hasVendors() ? `<label class="field"><span>Sold by</span><select id="xv" style="border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:11px 12px;font-size:16px;color:var(--ink)">${vendorList().map(v => `<option value="${esc(v.id)}" ${(D.vendor || HOUSE) === v.id ? "selected" : ""}>${esc(v.name)}${v.house ? " (you)" : ""}</option>`).join("")}</select></label>` : ""}
+    <div class="field"><span>Price for the whole box</span>${numField("price", {prefix: "₱", decimals: true, value: D.price, label: "Price for the whole box"})}</div>
+    <p class="hint">Tap the price box, then use the keypad.</p>
+    ${padHTML()}
+    <div class="field"><span>Pieces in a box</span>${stepField("size", D.size, "Pieces in a box")}</div>
+    <div class="field"><span>What can go in the box</span>${cand.length ? `<div class="box-elig">${cand.map(q => `<label class="check"><input type="checkbox" data-el="${esc(q.id)}" ${D.items.has(q.id) ? "checked" : ""}><span>${esc(q.name)} <small class="num">${stockOf(q)} in stock${q.active === false ? ", hidden on Sell" : ""}</small></span></label>`).join("")}</div>` : `<p class="note">Add the flavors as items first (Stock → Add item), then come back.</p>`}</div>
+    <p class="note">Pieces come out of each item’s own stock. If you only sell these flavors by the box, you can hide the single items from the Sell screen (Edit on the item); the box still uses them.</p>
+    <label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="xa" ${D.active ? "checked" : ""}><span>Show on the Sell screen</span></label>
+    <button class="btn ink big" id="save">${isNew ? "Add combo box" : "Save changes"}</button>
+    ${isNew ? "" : `<button class="btn ghost" id="del" style="color:var(--bad)">Delete this combo box</button>`}
+  </div>`, {onMount(m){
+    const pad = attachPad(m), vals = {size: D.size};
+    bindSteppers(m, vals);
+    $("#save", m).onclick = async () => {
+      const name = $("#xn", m).value.trim(), price = pad.raw("price") === "" ? "" : round2(pad.num("price")), size = Math.max(1, vals.size);
+      const items = [...m.querySelectorAll("[data-el]")].filter(x => x.checked).map(x => x.dataset.el);
+      if (!name) { toast("Give the box a name.", "bad"); return; }
+      if (price === "") { toast("Enter the price for the box.", "bad"); pad.focus("price"); return; }
+      if (!items.length) { toast("Tick at least one item that can go in the box.", "bad"); return; }
+      if (!(await pinOk())) return;
+      const old = p ? (S.products[p.id] || p) : null, id = old ? old.id : newId("p");
+      const data = Object.assign({}, old || {}, {id, kind: "box", name, category: "Combo boxes", price, size, items, stock: 0, active: $("#xa", m).checked, sort: (old && old.sort) || Date.now(), vendor: $("#xv", m) ? $("#xv", m).value : (D.vendor || HOUSE)});
+      const nm = ids => ids.map(x => (S.products[x] || {}).name).filter(Boolean).join(", ");
+      const logs = old ? itemChanges(old, data).concat(boxSize(old) !== size ? [{type: "item", pid: id, name, note: `Pieces in a box: ${boxSize(old)} → ${size}`}] : [], nm(old.items || []) !== nm(items) ? [{type: "item", pid: id, name, note: `Box items: ${nm(items)}`}] : [])
+        : [{type: "added", pid: id, name, from: 0, to: 0, delta: 0, note: `New combo box: ${size} for ${peso(price)}, from ${nm(items)}`}];
+      try { await put("products", id, data); await logAdd(logs); closeModal(); toast(isNew ? `${name} added.` : `${name} saved.`, "ok"); } catch (e) {}
+    };
+    const del = $("#del", m);
+    if (del) { let armed = false; del.onclick = async () => {
+      if (!armed) { armed = true; del.textContent = "Tap again to delete for good"; return; }
+      if (!(await pinOk())) return;
+      const gone = S.products[p.id] || p; S.cart = S.cart.filter(l => l.id !== p.id); await removeDoc("products", p.id); await logAdd([{type: "deleted", pid: p.id, name: gone.name, from: 0, to: 0, delta: 0}]); closeModal(); toast("Combo box deleted.");
+    }; }
+  }});
 }
 /* Stock tab: the Pudding Bar with its bases and mix-ins */
 function barSection(bars, exp){
@@ -3557,8 +3683,9 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.16 (November 2026)";
+const APP_VERSION = "1.17 (December 2026)";
 const CHANGES = [
+  ["1.17", "Dec 2026", ["Combo boxes: one price for a box of 4 (or any size), filled with any mix of the chosen cookies; each piece comes out of that cookie’s stock. Set them up in Stock → Combo boxes"]],
   ["1.16", "Nov 2026", ["Printing is off until you get a printer: print buttons and printer settings are hidden (turn it on in Settings → Printing)"]],
   ["1.15", "Nov 2026", ["Pudding Bar: add more mix-ins to a cup; each extra mix-in is +₱20 (change it in Stock → Pudding Bar → Edit)"]],
   ["1.14", "Nov 2026", ["Big number heading: “You are today’s customer” on the customer’s copy, “Today’s order” on the order slip"]],
@@ -3751,6 +3878,8 @@ $("#view").addEventListener("click", e => {
     case "edit": openProduct(S.products[id]); break;
     case "restock": openRestock(S.products[id]); break;
     case "bar-new": openBarEdit(null); break;
+    case "box-new": openBoxEdit(null); break;
+    case "box-edit": openBoxEdit(S.products[id]); break;
     case "bar-edit": openBarEdit(S.products[id]); break;
     case "bar-opt": openBarOpt(S.products[id], el.dataset.k, el.dataset.o || null); break;
     case "bar-restock": if (S.products[id]) openRestock(S.products[id], el.dataset.o); break;
