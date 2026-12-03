@@ -478,6 +478,27 @@ label:has(> input[type="file"]){position:relative}
 .box-count{display:flex;justify-content:space-between;align-items:baseline;font-weight:700}
 .box-count .done{color:var(--ok)}
 .box-elig{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px}
+/* Prep: what still needs making, big enough to read from behind the counter */
+.prep-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;align-items:start}
+.prep-card{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px}
+.prep-card.late{border-color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)}
+.prep-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;width:100%;text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit}
+.prep-no{font-size:44px;font-weight:800;line-height:.95;letter-spacing:-.02em}
+.prep-when{text-align:right;color:var(--muted);font-size:14px;line-height:1.35}
+.prep-when b{display:block;color:var(--ink);font-size:15px}
+.prep-card.late .prep-when b{color:var(--warn)}
+.prep-who{font-weight:650;font-size:15px}
+.prep-items{list-style:none;margin:0;padding:10px 0 0;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:8px}
+.prep-items li{display:grid;grid-template-columns:auto 1fr;gap:0 10px;font-size:19px;line-height:1.25;font-weight:600}
+.prep-items .q{font-weight:800;min-width:2.2em}
+.prep-items small{grid-column:2;display:block;font-size:15px;font-weight:500;color:var(--muted)}
+.prep-items .seller{font-weight:700}
+.prep-note{background:var(--warn-soft);color:var(--ink);border-radius:10px;padding:7px 10px;font-weight:650;font-size:15px}
+.prep-bal{color:var(--bad);font-weight:700;font-size:14px}
+.prep-acts{display:grid;grid-template-columns:1fr minmax(84px,auto);gap:8px}
+.prep-acts .btn{min-height:46px;padding:0 12px;font-size:15px;white-space:nowrap}
+.prep-sent{font-size:13px;color:var(--ok);font-weight:650}
+.prep-later{margin-top:14px;color:var(--muted);font-size:14px}
 @media (max-width: 860px){ .bar-cols{grid-template-columns:1fr} }
 .l-time small.l-by{display:block;font-size:11px;font-weight:700;color:var(--muted)}
 .l-time small.l-by.expeditor{color:var(--teal-strong)}
@@ -1042,7 +1063,7 @@ function qrList(){
 }
 
 /* ---------- UI chrome ---------- */
-const TABS = [["sell", "Sell"], ["orders", "Orders"], ["dash", "Dashboard"], ["stock", "Stock"], ["history", "History"], ["settings", "Settings"]];
+const TABS = [["sell", "Sell"], ["orders", "Orders"], ["prep", "Prep"], ["dash", "Dashboard"], ["stock", "Stock"], ["history", "History"], ["settings", "Settings"]];
 const LOCKED = {};
 function setSync(s){ S.sync = s; renderSync(); }
 function renderSync(){
@@ -1057,7 +1078,7 @@ function renderSync(){
 function renderChrome(){
   const sn = $("#shop-name"); if (!sn) return; sn.textContent = cfg().shopName;
   document.title = cfg().shopName + " POS";
-  const allowed = S.role === "expeditor" ? ["sell", "orders"].concat(cfg().expRestock !== false ? ["stock"] : []) : TABS.map(t => t[0]);
+  const allowed = S.role === "expeditor" ? ["sell", "orders", "prep"].concat(cfg().expRestock !== false ? ["stock"] : []) : TABS.map(t => t[0]);
   if (S.role && !allowed.includes(S.tab)) S.tab = "sell";
   $("#tabs").innerHTML = TABS.filter(([k]) => allowed.includes(k)).map(([k, label]) =>
     `<button class="tab" data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ""}>${label}</button>`).join("");
@@ -1516,7 +1537,7 @@ function render(){
   let ss = null, se = null; try { ss = a.selectionStart; se = a.selectionEnd; } catch (e) {}
   const v = $("#view");
   if (S.mode === "loading") { v.innerHTML = `<div class="loading">Loading your shop…</div>`; return; }
-  v.innerHTML = S.tab === "sell" ? viewSell() : S.tab === "orders" ? viewOrders() : S.tab === "dash" ? viewDash() : S.tab === "stock" ? viewStock() : S.tab === "history" ? viewHistory() : viewSettings();
+  v.innerHTML = S.tab === "sell" ? viewSell() : S.tab === "orders" ? viewOrders() : S.tab === "prep" ? viewPrep() : S.tab === "dash" ? viewDash() : S.tab === "stock" ? viewStock() : S.tab === "history" ? viewHistory() : viewSettings();
   if (fid) { const n = document.getElementById(fid); if (n) { n.focus(); try { if (ss != null) n.setSelectionRange(ss, se); } catch (e) {} } }
 }
 
@@ -2242,6 +2263,7 @@ async function finalize(pay){
   render();
   toast(`Order #${order.call} saved.`, "ok");
   showSlip(order, true);
+  if (cfg().kitchenAuto === true) sendKitchen(order, true);
   return true;
 }
 async function addPayment(o, pay){
@@ -2724,9 +2746,9 @@ function showSlip(o, fresh){
   openModal(mHead(fresh ? "Payment confirmed" : "Order " + esc(o.no)) + `<div class="m-body">${slipHTML(o)}
     ${live && orderBalance(o) ? `<div class="due"><span>Balance due</span><strong class="num">${peso(orderBalance(o))}</strong></div>
       <div class="btn-row"><button class="btn banana" data-bal="cash">Collect balance: cash</button><button class="btn teal" data-bal="qr">Collect balance: digital</button></div>` : ""}
-    ${live && !o.fulfilledAt ? `<div class="btn-row">${printOn() ? `<button class="btn ghost" data-print>${o.printCount ? "Reprint slip" : "Print slip"}</button>` : ""}<button class="btn banana" data-fulfill ${orderBalance(o) ? "disabled" : ""}>Mark as fulfilled</button></div>
+    ${live && !o.fulfilledAt ? `<div class="btn-row">${printOn() ? `<button class="btn ghost" data-print>${o.printCount ? "Reprint slip" : "Print slip"}</button>` : ""}<button class="btn teal" data-kitchen="${esc(o.id)}">${kitchenLabel(o)}</button><button class="btn banana" data-fulfill ${orderBalance(o) ? "disabled" : ""}>Mark as fulfilled</button></div>
       ${orderBalance(o) ? `<p class="hint">Collect the balance before handing the order over.</p>` : ""}
-      <p class="hint">${printOn() ? `Print the slip (an order slip with packing checkboxes for the packers, and the ${custDoc().toLowerCase()} to hand over), then tap “Mark as fulfilled” once the order is boxed and handed over. A copy of the slip is saved with the order.` : `Tell the customer their number (#${o.call || o.no}) and let the baker know what to prepare. Tap “Mark as fulfilled” once it’s handed over. It stays under Orders → To fulfill until then.`}</p>` : ""}
+      <p class="hint">${printOn() ? `Print the slip (an order slip with packing checkboxes for the packers, and the ${custDoc().toLowerCase()} to hand over), then tap “Mark as fulfilled” once the order is boxed and handed over. A copy of the slip is saved with the order.` : `Tell the customer their number (#${o.call || o.no}). “Send to kitchen” shares what to make to your team chat, and it’s listed under Prep until you tap “Mark as fulfilled” once it’s handed over.`}</p>` : ""}
     ${live && o.fulfilledAt ? `<div class="btn-row">${o.slip ? `<button class="btn ghost" data-viewslip>View saved slip</button>` : ""}${printOn() ? `<button class="btn ghost" data-print>Reprint slip</button>` : ""}<button class="btn ghost" data-unfulfill>Undo fulfilled</button></div>` : ""}
     <div class="btn-row">
       <button class="btn ghost" data-copy>Copy as text</button>
@@ -2738,6 +2760,7 @@ function showSlip(o, fresh){
       m.addEventListener("click", async e => {
         const z = e.target.closest("[data-zoom]");
         if (z) { z.classList.toggle("big"); z.parentElement.classList.toggle("bigwrap"); }
+        const kb = e.target.closest("[data-kitchen]"); if (kb) { sendKitchen(o); return; }
         if (e.target.closest("[data-copy]")) toast(await copyText(slipText(o)) ? "Slip copied. Paste it in Messenger or SMS." : "Couldn’t copy on this device.", "");
         if (e.target.closest("[data-void]")) openVoid(o);
         if (e.target.closest("[data-saveimg]")) saveSlipImage(o);
@@ -2791,6 +2814,70 @@ function openVoid(o){
     }});
 }
 
+/* Kitchen: what to make for an order, as a chat message (no prices) */
+const prepOpen = o => o.status !== "void" && !o.fulfilledAt;
+const prepDue = o => o.preorder && o.preorder.pickupAt ? o.preorder.pickupAt : o.createdAt;
+function prepLines(o){
+  const house = cfg().shopName, multi = new Set(o.items.map(lineSeller)).size > 1;
+  return o.items.map(it => {
+    const p = S.products[it.pid], base = it.box ? ((p && p.name) || it.name.split(" (")[0]) : it.name;
+    return {q: it.qty, name: base, sub: it.box ? it.box.map(b => `${b.n} ${b.name}`).join(", ") : "", seller: multi ? lineSeller(it) : ""};
+  });
+}
+function kitchenText(o){
+  const L = [`#${o.call || o.no} to prepare (${fmtTime(o.createdAt)})`];
+  if (o.preorder && o.preorder.pickupAt) L.push(`Pre-order, pickup ${fmtPickup(o.preorder.pickupAt)}`);
+  if (o.customer) L.push(`Customer: ${o.customer}`);
+  L.push("");
+  prepLines(o).forEach(x => L.push(`${x.q} × ${x.name}${x.sub ? ": " + x.sub : ""}${x.seller ? ` (${x.seller})` : ""}`));
+  if (o.note) { L.push(""); L.push(`Note: ${o.note}`); }
+  return L.join("\n");
+}
+const kitchenLabel = o => o.kitchenAt ? `Sent ${fmtTime(o.kitchenAt)} · send again` : "Send to kitchen";
+/* Opens the share menu (Messenger, Viber, Telegram…); falls back to copying the message */
+async function sendKitchen(o, auto){
+  o = S.orders[o.id] || o;
+  const text = kitchenText(o);
+  let sent = false;
+  if (navigator.share) {
+    try { await navigator.share({text}); sent = true; }
+    catch (e) { if (auto || (e && e.name === "AbortError")) return false; }
+  }
+  if (!sent) {
+    if (auto) return false;
+    if (!(await copyText(text))) { toast("Couldn’t share or copy on this device.", "bad"); return false; }
+    toast("Order copied. Paste it in your team chat.", "ok");
+  }
+  const cur = S.orders[o.id] || o, upd = Object.assign({}, cur, {kitchenAt: Date.now()});
+  try { await put("orders", cur.id, upd); } catch (e) { return false; }
+  document.querySelectorAll(`[data-kitchen="${cur.id}"]`).forEach(b => { b.textContent = kitchenLabel(upd); });
+  return true;
+}
+/* Prep: open orders, the one due first at the top */
+function viewPrep(){
+  const end = startOfDay(Date.now()) + 864e5, now = Date.now();
+  const open = orderList().filter(prepOpen), list = open.filter(o => prepDue(o) < end).sort((a, b) => prepDue(a) - prepDue(b)), later = open.length - list.length;
+  const ago = ts => { const m = Math.floor((now - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
+  const cards = list.map(o => {
+    const pre = o.preorder && o.preorder.pickupAt, late = !pre && now - o.createdAt >= 15 * 6e4, bal = orderBalance(o);
+    return `<article class="prep-card ${late ? "late" : ""}" aria-label="Order ${esc(String(o.call || o.no))}">
+      <button type="button" class="prep-top" data-act="open-order" data-id="${esc(o.id)}" aria-label="Open order ${esc(String(o.call || o.no))}">
+        <span class="prep-no num">#${esc(String(o.call || o.no))}</span>
+        <span class="prep-when">${pre ? `<b>Pickup ${fmtTime(o.preorder.pickupAt)}</b>Pre-order` : `<b>${ago(o.createdAt)}</b>${fmtTime(o.createdAt)}`}</span></button>
+      ${o.customer ? `<span class="prep-who">${esc(o.customer)}</span>` : ""}
+      <ul class="prep-items">${prepLines(o).map(x => `<li><span class="q num">${x.q} ×</span><span>${esc(x.name)}${x.sub ? `<small>${esc(x.sub)}</small>` : ""}${x.seller ? `<small class="seller">${esc(x.seller)}</small>` : ""}</span></li>`).join("")}</ul>
+      ${o.note ? `<div class="prep-note">Note: ${esc(o.note)}</div>` : ""}
+      ${bal ? `<span class="prep-bal">Balance due ${peso(bal)}</span>` : ""}
+      ${o.kitchenAt ? `<span class="prep-sent">Sent to kitchen ${fmtTime(o.kitchenAt)}</span>` : ""}
+      <div class="prep-acts"><button class="btn ghost" data-act="kitchen" data-id="${esc(o.id)}" data-kitchen="${esc(o.id)}">${o.kitchenAt ? "Send again" : "Send to kitchen"}</button><button class="btn banana" data-act="prep-done" data-id="${esc(o.id)}">${bal ? "Collect balance" : "Done"}</button></div>
+    </article>`; }).join("");
+  return `<section class="page">
+    <div class="page-head"><h1>To prepare${list.length ? ` (${list.length})` : ""}</h1></div>
+    <p class="summary">${list.length ? "Due first at the top. Tap Done once an order is handed over; it moves out of this list." : "Nothing to prepare right now. New orders show up here as soon as they’re paid."}</p>
+    ${list.length ? `<div class="prep-grid">${cards}</div>` : ""}
+    ${later ? `<p class="prep-later">${plural(later, "pre-order")} for later days: see Orders → Pre-orders.</p>` : ""}
+  </section>`;
+}
 /* Orders */
 function viewOrders(){
   const k = S.ui.ordDate, f = S.ui.ordFilter, q = S.ui.q.trim().toLowerCase();
@@ -2813,7 +2900,7 @@ function viewOrders(){
     ${S.role === "expeditor" && cfg().expClose !== false ? `<div style="margin-bottom:12px"><button class="btn banana" data-act="close-day">Close the day: count cash and ${printOn() ? "print" : "see"} the report</button></div>` : ""}
     ${list.length ? `<div class="list">${list.map(o => `<button class="orow ${o.status === "void" ? "void" : ""}" data-act="open-order" data-id="${esc(o.id)}">
         <span class="o-no">${o.call ? `#${o.call}<small>${esc(o.no)}</small>` : "#" + esc(o.no)}</span><span class="o-time">${fmtTime(o.createdAt)}</span>
-        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>`}${orderBalance(o) ? `, <span class="ful-todo">balance ${peso(orderBalance(o))}</span>` : ""}</small></span>
+        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>${o.kitchenAt ? ", sent to kitchen" : ""}`}${orderBalance(o) ? `, <span class="ful-todo">balance ${peso(orderBalance(o))}</span>` : ""}</small></span>
         <span class="pill ${o.status === "void" ? "void" : o.method === "split" ? "qr" : o.method}">${o.status === "void" ? "Voided" : o.method === "cash" ? "Cash" : o.method === "split" ? "Cash + " + esc(qrName(o)) : esc(qrName(o))}</span>
         <strong class="num">${peso(o.total)}</strong></button>`).join("")}</div>`
       : `<div class="empty">${q || f !== "all" ? "No orders match this filter." : "No orders on this day."}</div>`}
@@ -3277,6 +3364,7 @@ function viewSettings(){
     <div class="card"><h2>Selling</h2>
       <div class="field"><span>Tapping an item that’s already in the order</span><div class="seg" role="group" aria-label="Second tap">${[["toggle", "Removes it"], ["add", "Adds one more"]].map(([v, l]) => `<button data-act="tapmode" data-v="${v}" aria-pressed="${(tapToggles() ? "toggle" : "add") === v}">${l}</button>`).join("")}</div></div>
       <p class="note">${tapToggles() ? "Use + and − in the current order to change how many. A removed item can be brought back with Undo for a few seconds." : "Each tap adds one more. Use − in the current order to take one away."}</p>
+      <label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-kitchen" ${c.kitchenAuto === true ? "checked" : ""}><span>Open “Send to kitchen” right after each payment</span></label>
       ${OFFLINE && "wakeLock" in navigator ? `<label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-awake" ${c.keepAwake !== false ? "checked" : ""}><span>Keep the screen on while the app is open</span></label>` : ""}</div>
     <div class="card"><h2>Printing</h2>
       <label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-print" ${printOn() ? "checked" : ""}><span>Use a printer (turn on when you get one)</span></label>
@@ -3683,8 +3771,9 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.17 (December 2026)";
+const APP_VERSION = "1.18 (December 2026)";
 const CHANGES = [
+  ["1.18", "Dec 2026", ["Send to kitchen: share what to make (no prices) to your team chat in a few taps; orders show “Sent” once shared", "New Prep screen: open orders as big cards, due first, with Done to clear them", "Optional: open Send to kitchen right after each payment (Settings → Selling)"]],
   ["1.17", "Dec 2026", ["Combo boxes: one price for a box of 4 (or any size), filled with any mix of the chosen cookies; each piece comes out of that cookie’s stock. Set them up in Stock → Combo boxes"]],
   ["1.16", "Nov 2026", ["Printing is off until you get a printer: print buttons and printer settings are hidden (turn it on in Settings → Printing)"]],
   ["1.15", "Nov 2026", ["Pudding Bar: add more mix-ins to a cup; each extra mix-in is +₱20 (change it in Stock → Pudding Bar → Edit)"]],
@@ -3870,6 +3959,8 @@ $("#view").addEventListener("click", e => {
     case "goto": { const t = el.dataset.tab; if (S.role === "expeditor" && !["sell", "orders"].concat(cfg().expRestock !== false ? ["stock"] : []).includes(t)) break; const go = () => { S.tab = t; render(); }; if (LOCKED[t]) requirePin(go); else go(); break; }
     case "ofilter": S.ui.ordFilter = el.dataset.v; render(); break;
     case "open-order": { const o = S.orders[id]; if (o) showSlip(o, false); break; }
+    case "kitchen": { const o = S.orders[id]; if (o) sendKitchen(o); break; }
+    case "prep-done": { const o = S.orders[id]; if (!o) break; if (orderBalance(o)) { showSlip(o, false); break; } el.disabled = true; fulfillOrder(o).then(u => { if (u) toast(`#${u.call || u.no} done.`, "ok"); else el.disabled = false; }); break; }
     case "period": S.ui.period = el.dataset.v; render(); break;
     case "close-day": openCloseDay(); break;
     case "eod": openEod(Date.now()); break;
@@ -3945,7 +4036,7 @@ $("#view").addEventListener("change", async e => {
   if (t.id === "o-date" && t.value) { S.ui.ordDate = t.value; render(); }
   if (t.id === "h-date" && t.value) { S.ui.hDate = t.value; render(); }
   if (t.id === "h-item") { S.ui.hItem = t.value; render(); }
-  const toggles = {"s-print": ["printing", "Printing"], "s-awake": ["keepAwake", "Keep the screen on"], "s-checks": ["packChecks", "Packing checkboxes"], "s-wm": ["watermark", "Logo watermark"], "s-exp-restock": ["expRestock", "Expeditors can restock"], "s-exp-close": ["expClose", "Expeditors can close the day"]};
+  const toggles = {"s-kitchen": ["kitchenAuto", "Send to kitchen after payment"], "s-print": ["printing", "Printing"], "s-awake": ["keepAwake", "Keep the screen on"], "s-checks": ["packChecks", "Packing checkboxes"], "s-wm": ["watermark", "Logo watermark"], "s-exp-restock": ["expRestock", "Expeditors can restock"], "s-exp-close": ["expClose", "Expeditors can close the day"]};
   if (toggles[t.id]) {
     const [key, label] = toggles[t.id], want = t.checked;
     if (!(await pinOk())) { t.checked = !want; return; }
@@ -3990,7 +4081,7 @@ function watchDate(){
   S.today = dayKey(Date.now());
   const tick = () => {
     const k = dayKey(Date.now());
-    if (k === S.today) return;
+    if (k === S.today) { const mr = $("#modal-root"); if (S.tab === "prep" && !document.querySelector(".pin-layer") && mr && !mr.classList.contains("on")) render(); return; }
     if (S.ui.ordDate === S.today) S.ui.ordDate = k;
     if (S.ui.hDate === S.today) S.ui.hDate = k;
     S.today = k;
