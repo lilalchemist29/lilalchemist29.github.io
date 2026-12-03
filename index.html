@@ -488,6 +488,8 @@ label:has(> input[type="file"]){position:relative}
 .prep-when b{display:block;color:var(--ink);font-size:15px}
 .prep-card.late .prep-when b{color:var(--warn)}
 .prep-who{font-weight:650;font-size:15px}
+.prep-sn{font-size:14px;color:var(--muted);margin-top:-4px}
+.prep-sn b{color:var(--ink);font-weight:700}
 .prep-items{list-style:none;margin:0;padding:10px 0 0;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:8px}
 .prep-items li{display:grid;grid-template-columns:auto 1fr;gap:0 10px;font-size:19px;line-height:1.25;font-weight:600}
 .prep-items .q{font-weight:800;min-width:2.2em}
@@ -2093,16 +2095,17 @@ function openQR(due, onPaid, title){
             <input type="file" accept="image/*" capture="environment" id="proof-cam" class="vh" tabindex="-1" aria-hidden="true"><input type="file" accept="image/*" id="proof" class="vh" tabindex="-1" aria-hidden="true">
             <p class="hint" id="pickmsg" aria-live="polite"></p></div>`;
       const refBox = () => `<label class="field"><span>Reference number${mode === "auto" ? " (filled in from the photo; check it)" : ""}</span><input id="ref" autocomplete="off" inputmode="text" placeholder="${mode === "auto" ? "Appears here after the photo is read" : "From the payment notification"}"></label>
-            <p class="hint" id="readmsg" aria-live="polite"></p>`;
+            <p class="hint" id="readmsg" aria-live="polite"></p>
+            <label class="check"><input type="checkbox" id="noref"><span>No reference number (can’t read or find it). Confirm with the check below only.</span></label>`;
       const seenBox = () => `<label class="check"><input type="checkbox" id="seen"><span>I checked our own <b class="qbank">${esc(bank())}</b> app and ${peso(total)} arrived.</span></label>`;
       const drawSteps = () => {
-        const refVal = $("#ref", m) ? $("#ref", m).value : "", seenVal = $("#seen", m) ? $("#seen", m).checked : false;
+        const refVal = $("#ref", m) ? $("#ref", m).value : "", seenVal = $("#seen", m) ? $("#seen", m).checked : false, norefVal = $("#noref", m) ? $("#noref", m).checked : false;
         const send = `<li>${list.length > 1 ? "Swipe to the customer’s bank or e-wallet. They scan and send the amount." : "Customer scans the code and sends the amount."}</li>`;
         $("#qsteps", m).innerHTML = `<ol class="steps">${send}${mode === "auto"
           ? `<li>${pick(false)}</li><li>${refBox()}</li><li>${seenBox()}</li>`
           : `<li>${refBox()}</li><li>${seenBox()}</li><li>${pick(true)}</li>`}</ol>
           <button type="button" class="linkbtn" id="modeswap">${mode === "auto" ? "Type the reference number instead" : "Read it from a photo instead"}</button>`;
-        $("#ref", m).value = refVal; $("#seen", m).checked = seenVal;
+        $("#ref", m).value = refVal; $("#seen", m).checked = seenVal; $("#noref", m).checked = norefVal;
         bindSteps(); paintMsg(); upd();
       };
       const paintMsg = () => {
@@ -2118,6 +2121,7 @@ function openQR(due, onPaid, title){
       };
       const bindSteps = () => {
         $("#seen", m).onchange = upd;
+        $("#noref", m).onchange = () => { dupArmed = false; upd(); };
         $("#ref", m).oninput = () => { refSource = "typed"; dupArmed = false; paintMsg(); upd(); };
         const onPicked = async inp => {
           const f = inp.files && inp.files[0]; if (!f) return;
@@ -2182,16 +2186,17 @@ function openQR(due, onPaid, title){
         showIdx();
       }
       function upd(){
-        const ref = $("#ref", m), seen = $("#seen", m); if (!ref) return;
-        btn.disabled = reading || !(seen.checked && ref.value.trim().length >= 4 && (mode === "manual" || file));
+        const ref = $("#ref", m), seen = $("#seen", m), skip = $("#noref", m) && $("#noref", m).checked; if (!ref) return;
+        ref.disabled = skip;
+        btn.disabled = skip ? !seen.checked : reading || !(seen.checked && ref.value.trim().length >= 4 && (mode === "manual" || file));
         btn.textContent = dupArmed ? "Tap again to accept a reused reference" : "Confirm payment";
       }
       drawSteps();
       const gs = m.querySelector("[data-go-settings]");
       if (gs) gs.onclick = () => { closeModal(); S.tab = "settings"; render(); };
       btn.onclick = async () => {
-        const refVal = $("#ref", m).value.trim();
-        if (refUsedBy(refVal) && !dupArmed) { dupArmed = true; upd(); return; }
+        const skip = $("#noref", m).checked, refVal = skip ? "" : $("#ref", m).value.trim();
+        if (!skip && refUsedBy(refVal) && !dupArmed) { dupArmed = true; upd(); return; }
         btn.disabled = true;
         let pr = null;
         if (file) {
@@ -2200,8 +2205,9 @@ function openQR(due, onPaid, title){
           catch (e) { toast(e.message || "Couldn’t read that photo. Try another.", "bad"); upd(); return; }
         }
         btn.textContent = "Saving…";
-        const ok = await (onPaid || finalize)({method: "qr", amount: total, qrRef: refVal, proof: pr, qrLabel: list[idx] ? list[idx].label : "Digital", refSource});
+        const ok = await (onPaid || finalize)({method: "qr", amount: total, qrRef: refVal, proof: pr, qrLabel: list[idx] ? list[idx].label : "Digital", refSource: skip ? "skipped" : refSource});
         if (!ok) upd();
+        else if (skip) logAdd([{type: "payment", note: `${bank()} ${peso(total)} confirmed without a reference number`}]).catch(() => {});
       };
     }});
 }
@@ -2285,7 +2291,7 @@ function payRows(o){
   pays.forEach(x => {
     const what = split ? (x.kind === "deposit" ? "Deposit" : x.kind === "balance" ? "Balance paid" : "Paid") : "";
     if (x.method === "cash") { r.push([split ? `${what}, cash` : "Cash", peso(split ? x.amount : (x.cashReceived != null ? x.cashReceived : x.amount))]); if (!split || x.change) r.push(["Change", peso(x.change || 0)]); }
-    else { r.push([split ? `${what}, ${x.qrLabel || "digital"}` : "Paid by", split ? peso(x.amount) : (x.qrLabel || "Digital")]); r.push(["Ref. No.", String(x.qrRef || "")]); }
+    else { r.push([split ? `${what}, ${x.qrLabel || "digital"}` : "Paid by", split ? peso(x.amount) : (x.qrLabel || "Digital")]); r.push(["Ref. No.", x.qrRef ? String(x.qrRef) : "Not recorded"]); }
   });
   return r;
 }
@@ -2826,6 +2832,7 @@ function prepLines(o){
 }
 function kitchenText(o){
   const L = [`#${o.call || o.no} to prepare (${fmtTime(o.createdAt)})`];
+  if (o.call) L.push(`Order no. ${o.no}`);
   if (o.preorder && o.preorder.pickupAt) L.push(`Pre-order, pickup ${fmtPickup(o.preorder.pickupAt)}`);
   if (o.customer) L.push(`Customer: ${o.customer}`);
   L.push("");
@@ -2864,6 +2871,7 @@ function viewPrep(){
       <button type="button" class="prep-top" data-act="open-order" data-id="${esc(o.id)}" aria-label="Open order ${esc(String(o.call || o.no))}">
         <span class="prep-no num">#${esc(String(o.call || o.no))}</span>
         <span class="prep-when">${pre ? `<b>Pickup ${fmtTime(o.preorder.pickupAt)}</b>Pre-order` : `<b>${ago(o.createdAt)}</b>${fmtTime(o.createdAt)}`}</span></button>
+      ${o.call ? `<span class="prep-sn">Order no. <b class="num">${esc(o.no)}</b></span>` : ""}
       ${o.customer ? `<span class="prep-who">${esc(o.customer)}</span>` : ""}
       <ul class="prep-items">${prepLines(o).map(x => `<li><span class="q num">${x.q} ×</span><span>${esc(x.name)}${x.sub ? `<small>${esc(x.sub)}</small>` : ""}${x.seller ? `<small class="seller">${esc(x.seller)}</small>` : ""}</span></li>`).join("")}</ul>
       ${o.note ? `<div class="prep-note">Note: ${esc(o.note)}</div>` : ""}
@@ -2900,7 +2908,7 @@ function viewOrders(){
     ${S.role === "expeditor" && cfg().expClose !== false ? `<div style="margin-bottom:12px"><button class="btn banana" data-act="close-day">Close the day: count cash and ${printOn() ? "print" : "see"} the report</button></div>` : ""}
     ${list.length ? `<div class="list">${list.map(o => `<button class="orow ${o.status === "void" ? "void" : ""}" data-act="open-order" data-id="${esc(o.id)}">
         <span class="o-no">${o.call ? `#${o.call}<small>${esc(o.no)}</small>` : "#" + esc(o.no)}</span><span class="o-time">${fmtTime(o.createdAt)}</span>
-        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>${o.kitchenAt ? ", sent to kitchen" : ""}`}${orderBalance(o) ? `, <span class="ful-todo">balance ${peso(orderBalance(o))}</span>` : ""}</small></span>
+        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>${o.kitchenAt ? ", sent to kitchen" : ""}`}${o.status !== "void" && orderPays(o).some(x => x.method === "qr" && !x.qrRef) ? ", no ref. no." : ""}${orderBalance(o) ? `, <span class="ful-todo">balance ${peso(orderBalance(o))}</span>` : ""}</small></span>
         <span class="pill ${o.status === "void" ? "void" : o.method === "split" ? "qr" : o.method}">${o.status === "void" ? "Voided" : o.method === "cash" ? "Cash" : o.method === "split" ? "Cash + " + esc(qrName(o)) : esc(qrName(o))}</span>
         <strong class="num">${peso(o.total)}</strong></button>`).join("")}</div>`
       : `<div class="empty">${q || f !== "all" ? "No orders match this filter." : "No orders on this day."}</div>`}
@@ -3398,6 +3406,9 @@ function viewSettings(){
       <h3 style="font-size:16px;margin-top:6px">Full backup</h3>
       <p class="note">One file with everything, including payment photos. Keep it somewhere safe; use it to move to a new device or the app.${c.lastBackup ? ` Last backup: ${fmtDateTime(c.lastBackup)}.` : " No backup yet."}</p>
       <div class="btn-row"><button class="btn banana" data-act="backup">Back up everything</button><label class="btn ghost" style="cursor:pointer"><input type="file" accept=".json,application/json" id="s-restore" hidden>Restore from backup</label></div></div>
+    <div class="card"><h2>Start fresh</h2>
+      <p class="note">When testing is done: clear every order, payment, cash count and History entry so real selling starts at order #1. Your settings, PINs, QR codes, sellers, logos and Google Drive link stay. You choose what happens to the menu.</p>
+      <div class="btn-row"><button class="btn ghost" data-act="start-fresh" style="color:var(--bad)">Start fresh…</button></div></div>
     ${OFFLINE ? (() => { const g = gd(); return `<div class="card"><h2>Google Drive backup</h2>
       <div class="mini"><span>Status</span><b>${!g.clientId ? "Not set up" : !g.connected ? "Not connected yet" : g.last ? "On, last backup " + fmtDateTime(g.last) : "On, waiting for the first backup"}</b></div>
       ${g.clientId && g.fail && g.fail.t > (g.last || 0) ? `<div class="mini"><span>Last try</span><b style="color:var(--bad)">Didn’t work, ${fmtDateTime(g.fail.t)}</b></div><p class="note" style="color:var(--bad);margin:6px 0 10px">${esc(g.fail.msg)}</p>` : ""}
@@ -3500,6 +3511,72 @@ async function makeBackup(){
   if (!ok) { toast("Couldn’t save the backup file on this device.", "bad"); return; }
   try { await put("settings", null, Object.assign({}, S.settings, {lastBackup: Date.now()})); } catch (e) {}
   toast(`Backup saved: ${plural(nOrders, "order")}, ${plural(Object.keys(S.products).length, "item")}.`, "ok");
+}
+
+/* ---------- Start fresh: clear test data before real selling ---------- */
+function openStartFresh(){
+  const nO = Object.keys(S.orders).length, nC = Object.keys(S.closings).length, nL = Object.keys(S.logs).length, nP = Object.keys(S.products).length;
+  let menu = "zero";
+  const opts = [["zero", "Keep items, stock to 0"], ["keep", "Keep items and stock"], ["delete", "Delete items too"]];
+  const menuNote = () => menu === "zero" ? `Keeps all ${plural(nP, "item")} with their prices, sizes, Pudding Bar choices and combo boxes; every stock count becomes 0 so you can enter the real numbers.`
+    : menu === "keep" ? `Keeps all ${plural(nP, "item")} exactly as they are, stock counts included.` : `Removes all ${plural(nP, "item")}, the Pudding Bar and combo boxes too. You’ll add the menu again from scratch.`;
+  openModal(mHead("Start fresh") + `<div class="m-body">
+    <p class="note">This permanently deletes:</p>
+    <ul class="note" style="margin:0 0 4px;padding-left:20px;line-height:1.6"><li>${plural(nO, "order")} and their payments (numbering starts again at #1)</li><li>${plural(nC, "closed day")} with cash counts</li><li>History (${plural(nL, "day")})</li></ul>
+    <p class="note">Kept: settings, PINs, QR codes, sellers and logos, printing and Google Drive settings.</p>
+    <div class="field"><span>Menu items</span><div class="seg" role="group" aria-label="Menu items">${opts.map(([v, l]) => `<button type="button" data-fm="${v}" aria-pressed="${v === menu}">${l}</button>`).join("")}</div></div>
+    <p class="note" id="fm-note">${menuNote()}</p>
+    <label class="check"><input type="checkbox" id="fr-bk" checked><span>Save a backup file of the current data first (recommended)</span></label>
+    <label class="field"><span>Type RESET to confirm</span><input id="fr-word" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="RESET"></label>
+    <button class="btn danger big" id="fr-go" disabled>Start fresh</button>
+    <button class="btn ghost" data-close>Cancel</button></div>`, {onMount(m){
+    const go = $("#fr-go", m), word = $("#fr-word", m);
+    word.oninput = () => { go.disabled = word.value.trim().toUpperCase() !== "RESET"; };
+    m.addEventListener("click", e => {
+      const b = e.target.closest("[data-fm]"); if (!b) return;
+      menu = b.dataset.fm; m.querySelectorAll("[data-fm]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); $("#fm-note", m).textContent = menuNote();
+    });
+    go.onclick = async () => {
+      if (!(await pinOk())) return;
+      go.disabled = true;
+      if ($("#fr-bk", m).checked) {
+        go.textContent = "Saving backup…";
+        let saved = false;
+        try { const {json} = await buildBackup(); saved = await saveFile(`rngwillbake-backup-before-reset-${dayKey(Date.now())}.json`, json, "application/json"); } catch (e) {}
+        if (!saved) { toast("Couldn’t save the backup file, so nothing was deleted. Untick the backup to go ahead without one.", "bad"); go.disabled = false; go.textContent = "Start fresh"; return; }
+      }
+      go.textContent = "Clearing…";
+      try { await startFresh(menu, {orders: nO, closings: nC}); }
+      catch (e) { toast("Couldn’t finish clearing. Check the connection and try again; nothing you kept was changed.", "bad"); go.disabled = false; go.textContent = "Start fresh"; return; }
+      closeModal();
+      S.tab = menu === "keep" ? "sell" : "stock"; render();
+      toast(menu === "keep" ? "All clear. Ready to sell." : "All clear. Enter your real stock now.", "ok");
+    };
+  }});
+}
+async function startFresh(menu, counts){
+  const colls = ["orders", "closings", "logs"].concat(menu === "delete" ? ["products"] : []);
+  if (S.mode === "cloud") {
+    for (const c of colls) {
+      let ids = Object.keys(S[c]);
+      try { const a = await db.collection(c).get(); ids = [...new Set(ids.concat(a.docs.map(d => d.id)))]; } catch (e) {}
+      for (let i = 0; i < ids.length; i += 20) await Promise.all(ids.slice(i, i + 20).map(id => db.collection(c).doc(id).delete()));
+    }
+  } else if (idb) {
+    await new Promise((res, rej) => { const tx = idb.transaction(colls, "readwrite"); colls.forEach(c => tx.objectStore(c).clear()); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error("aborted")); });
+  }
+  colls.forEach(c => { S[c] = {}; });
+  if (!idb && S.mode !== "cloud") saveLocal();
+  S.cart = []; S.customer = ""; S.note = ""; S.cartOpen = false; S.orderDisc = null; S.fee = 0; S.pre = {on: false, date: "", time: "", deposit: null};
+  S.ui.ordDate = dayKey(Date.now()); S.ui.hDate = dayKey(Date.now()); S.ui.ordFilter = "all"; S.ui.q = "";
+  if (menu === "zero") {
+    for (const p of Object.values(S.products)) {
+      const z = x => Object.assign({}, x, {stock: 0});
+      await put("products", p.id, Object.assign({}, p, {stock: 0}, Array.isArray(p.variants) ? {variants: p.variants.map(z)} : {}, isBar(p) && Array.isArray(p.addons) ? {addons: p.addons.map(z)} : {}));
+    }
+  }
+  render();
+  await logAdd([{type: "settings", note: `Started fresh: cleared ${plural(counts.orders, "order")}, ${plural(counts.closings, "closed day")} and History; menu ${menu === "zero" ? "kept, stock set to 0" : menu === "keep" ? "kept with its stock" : "deleted"}`}]);
 }
 
 /* ---------- Google Drive auto-backup (offline app only; free Google project, drive.file scope) ---------- */
@@ -3771,8 +3848,11 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.18 (December 2026)";
+const APP_VERSION = "1.19 (December 2026)";
 const CHANGES = [
+  ["1.19", "Dec 2026", ["Settings → Start fresh: clear test orders, payments, cash counts and History before real selling, with a backup file saved first"]],
+  ["1.18.2", "Dec 2026", ["Digital payment: tick “No reference number” to confirm with only your own app check; the order shows “Ref. No.: Not recorded” and History notes it"]],
+  ["1.18.1", "Dec 2026", ["Prep cards and the kitchen message now show the order number (e.g. Order no. 2611048)"]],
   ["1.18", "Dec 2026", ["Send to kitchen: share what to make (no prices) to your team chat in a few taps; orders show “Sent” once shared", "New Prep screen: open orders as big cards, due first, with Done to clear them", "Optional: open Send to kitchen right after each payment (Settings → Selling)"]],
   ["1.17", "Dec 2026", ["Combo boxes: one price for a box of 4 (or any size), filled with any mix of the chosen cookies; each piece comes out of that cookie’s stock. Set them up in Stock → Combo boxes"]],
   ["1.16", "Nov 2026", ["Printing is off until you get a printer: print buttons and printer settings are hidden (turn it on in Settings → Printing)"]],
@@ -4010,6 +4090,7 @@ $("#view").addEventListener("click", e => {
     case "rec-new": showNewRecovery(); break;
     case "autolock": { const v = Number(el.dataset.v); if (v === autoLockMin()) break; pinOk().then(ok => { if (ok) put("settings", null, Object.assign({}, S.settings, {autoLock: v})).then(() => logAdd([{type: "settings", note: `Auto-lock: ${v ? v + " min" : "only when reopened"}`}])).catch(() => {}); }); break; }
     case "backup": makeBackup(); break;
+    case "start-fresh": openStartFresh(); break;
     case "save-acct": { const accountName = $("#s-acct").value.trim(), was = cfg().accountName || ""; pinOk().then(ok => { if (ok) put("settings", null, Object.assign({}, S.settings, {accountName})).then(() => { toast("Name saved.", "ok"); if (was !== accountName) logAdd([{type: "settings", note: `Name under QR: ${was || "(none)"} → ${accountName || "(none)"}`}]); }).catch(() => {}); }); break; }
     case "hfilter": S.ui.hFilter = el.dataset.v; render(); break;
     case "qr-add": openQrEdit(null); break;
