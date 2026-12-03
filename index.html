@@ -2727,14 +2727,15 @@ async function fulfillOrder(o){
   if (cur.fulfilledAt || cur.status === "void") return cur;
   if (orderBalance(cur)) { toast("Collect the balance first.", "bad"); return null; }
   const upd = Object.assign({}, cur, {fulfilledAt: Date.now()});
-  try {
+  /* A frozen picture of the slip is only kept when printing is on; otherwise the receipt is redrawn from the order whenever it's opened (keeps each order about 1 KB) */
+  if (printOn()) try {
     const cv = await slipCanvas(upd, {record: true});
     const blob = await new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error("jpg")), "image/jpeg", .9));
     upd.slip = await storeImage(blob, 1400, .85);
   } catch (e) { /* the order is still marked; the slip can be regenerated */ }
   try { await put("orders", o.id, upd); } catch (e) { return null; }
   await logAdd([{type: "fulfill", ref: o.no, note: o.customer || ""}]);
-  toast(`Order ${o.no} fulfilled. Slip saved to its record.`, "ok");
+  toast(upd.slip ? `Order ${o.no} fulfilled. Slip saved to its record.` : `Order #${upd.call || o.no} fulfilled.`, "ok");
   if (printOn() && cfg().slipCopy !== false) saveSlipImage(upd, true);
   return upd;
 }
@@ -3848,8 +3849,9 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.19 (December 2026)";
+const APP_VERSION = "1.19.1 (December 2026)";
 const CHANGES = [
+  ["1.19.1", "Dec 2026", ["Lighter orders: with printing off, fulfilling an order no longer stores a picture of the slip (the receipt is redrawn from the order whenever you open it), keeping the app fast and backups small"]],
   ["1.19", "Dec 2026", ["Settings → Start fresh: clear test orders, payments, cash counts and History before real selling, with a backup file saved first"]],
   ["1.18.2", "Dec 2026", ["Digital payment: tick “No reference number” to confirm with only your own app check; the order shows “Ref. No.: Not recorded” and History notes it"]],
   ["1.18.1", "Dec 2026", ["Prep cards and the kitchen message now show the order number (e.g. Order no. 2611048)"]],
