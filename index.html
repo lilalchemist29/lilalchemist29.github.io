@@ -469,6 +469,14 @@ label:has(> input[type="file"]){position:relative}
 .fix-row input{width:22px;height:22px;margin:2px 0 0}
 .fix-row small{display:block;color:var(--muted);font-size:13px}
 .fix-row .fix-add{font-weight:750;text-align:right;white-space:nowrap}
+.pill.credit{background:var(--warn-soft);color:var(--ink)}
+/* Correct price on any order */
+.pf-lines{display:flex;flex-direction:column;gap:8px}
+.pf-line{display:grid;grid-template-columns:1fr 150px;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--surface-2)}
+.pf-line b{font-weight:650}
+.pf-line small{display:block;color:var(--muted);font-size:13px}
+.pf-line .numfield{padding:8px 10px;font-size:18px}
+.pf-tot small{display:block;font-size:13px;font-weight:500;color:var(--muted)}
 .bar-row .p-stock{font-weight:750;font-size:18px;text-align:right;min-width:56px}
 .bar-row .p-stock small{display:block;font-size:12px;color:var(--muted);font-weight:500}
 .bar-row .acts{display:flex;gap:6px}
@@ -508,6 +516,9 @@ label:has(> input[type="file"]){position:relative}
 .prep-acts .btn{min-height:46px;padding:0 12px;font-size:15px;white-space:nowrap}
 .prep-sent{font-size:13px;color:var(--ok);font-weight:650}
 .prep-later{margin-top:14px;color:var(--muted);font-size:14px}
+.prep-card.fresh{border-color:var(--ok);box-shadow:0 0 0 3px var(--ok-soft);animation:prepIn .5s ease-out}
+@keyframes prepIn{from{transform:scale(.97);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion: reduce){.prep-card.fresh{animation:none}}
 @media (max-width: 860px){ .bar-cols{grid-template-columns:1fr} }
 .l-time small.l-by{display:block;font-size:11px;font-weight:700;color:var(--muted)}
 .l-time small.l-by.expeditor{color:var(--teal-strong)}
@@ -1055,7 +1066,7 @@ function splitWm(sellers){
   return {k, url: null};
 }
 /* Heading above the daily number: "YOU ARE TODAY’S CUSTOMER" on the customer’s copy, "TODAY’S ORDER" on the order slip (the date and time are printed just below) */
-const callHead = (o, slip) => slip ? "TODAY’S ORDER" : "YOU ARE TODAY’S CUSTOMER";
+const callHead = (o, slip) => slip ? "TODAY’S ORDER" : "YOUR CLAIM NO.";
 /* Short call number, starting at 1 each day */
 function nextCallNo(ts){ const k = dayKey(ts); let max = 0; for (const o of Object.values(S.orders)) if (o.day === k && o.call) max = Math.max(max, Number(o.call) || 0); return max + 1; }
 function qrMake(text){ try { const q = qrcode(0, "M"); q.addData(text); q.make(); return q; } catch (e) { return null; } }
@@ -1852,7 +1863,7 @@ function padHTML(){
 function numField(id, opts){
   opts = opts || {};
   const v = opts.value == null || opts.value === "" ? "" : String(opts.value);
-  return `<button type="button" class="numfield num ${opts.big ? "big" : ""}" data-nf="${id}" data-dec="${opts.decimals ? 1 : 0}" data-v="${esc(v)}" aria-label="${esc(opts.label || id)}">${opts.prefix ? `<i>${opts.prefix}</i>` : ""}<b></b></button>`;
+  return `<button type="button" class="numfield num ${opts.big ? "big" : ""}" data-nf="${id}" data-dec="${opts.decimals ? 1 : 0}" data-v="${esc(v)}" ${opts.placeholder != null ? `data-ph="${esc(String(opts.placeholder))}"` : ""} aria-label="${esc(opts.label || id)}">${opts.prefix ? `<i>${opts.prefix}</i>` : ""}<b></b></button>`;
 }
 function padPress(v, k, dec, raw){
   if (k === "clear") return "";
@@ -1879,7 +1890,7 @@ function attachPad(m, onChange){
   const paint = () => {
     fields.forEach(f => {
       const v = st[f.dataset.nf];
-      f.querySelector("b").textContent = f.dataset.raw === "1" ? "•".repeat(v.length) : padFmt(v);
+      f.querySelector("b").textContent = f.dataset.raw === "1" ? "•".repeat(v.length) : v === "" && f.dataset.ph ? f.dataset.ph : padFmt(v);
       f.classList.toggle("active", f.dataset.nf === active);
       f.classList.toggle("empty", v === "");
     });
@@ -2275,8 +2286,14 @@ async function finalize(pay){
   } catch (e) { return false; }
   S.cart = []; S.customer = ""; S.note = ""; S.cartOpen = false; S.orderDisc = null; S.fee = 0; S.pre = {on: false, date: "", time: "", deposit: null};
   render();
-  toast(`Order #${order.call} saved.`, "ok");
-  showSlip(order, true);
+  if (cfg().afterPrep === false) { toast(`Order #${order.call} saved.`, "ok"); showSlip(order, true); }
+  else {
+    closeModal(); S.tab = "prep"; S.prepNew = order.id; render();
+    toast(`Order #${order.call} saved. Claim no. ${order.call}.`, "ok");
+    const card = document.querySelector(`[data-prep-id="${order.id}"]`);
+    if (card) try { card.scrollIntoView({block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}); } catch (e) {}
+    setTimeout(() => { if (S.prepNew === order.id) { S.prepNew = null; const c = document.querySelector(`[data-prep-id="${order.id}"]`); if (c) c.classList.remove("fresh"); } }, 4000);
+  }
   if (cfg().kitchenAuto === true) sendKitchen(order, true);
   return true;
 }
@@ -2297,9 +2314,9 @@ function totalRows(o){ const r = []; if (o.discount || o.fee) { r.push(["Subtota
 function payRows(o){
   const pays = orderPays(o), split = pays.length > 1 || !!o.preorder, r = [];
   pays.forEach(x => {
-    const what = split ? (x.fix ? "Price correction" : x.kind === "deposit" ? "Deposit" : x.kind === "balance" ? "Balance paid" : "Paid") : "";
-    if (x.method === "cash") { r.push([split ? `${what}, cash` : "Cash", peso(split ? x.amount : (x.cashReceived != null ? x.cashReceived : x.amount))]); if (!split || x.change) r.push(["Change", peso(x.change || 0)]); }
-    else { r.push([split ? `${what}, ${x.qrLabel || "digital"}` : "Paid by", split ? peso(x.amount) : (x.qrLabel || "Digital")]); r.push(["Ref. No.", x.qrRef ? String(x.qrRef) : "Not recorded"]); }
+    const what = split ? (x.kind === "credit" ? "Not paid (on credit)" : x.fix ? (x.amount < 0 ? "Refund" : "Price correction") : x.kind === "deposit" ? "Deposit" : x.kind === "balance" ? "Balance paid" : "Paid") : "";
+    if (x.method === "cash") { r.push([split ? `${what}, cash` : "Cash", peso(split ? Math.abs(x.amount) : (x.cashReceived != null ? x.cashReceived : x.amount))]); if (!split || x.change) r.push(["Change", peso(x.change || 0)]); }
+    else { r.push([split ? `${what}, ${x.qrLabel || "digital"}` : "Paid by", split ? peso(Math.abs(x.amount)) : (x.qrLabel || "Digital")]); if (!x.fix) r.push(["Ref. No.", x.qrRef ? String(x.qrRef) : "Not recorded"]); }
   });
   return r;
 }
@@ -2312,13 +2329,13 @@ function slipHTML(o){
   const proof = o.proof ? `<div class="slip-proof"><img src="${esc(imgSrc(o.proof))}" alt="Payment proof" data-zoom><span>Payment proof on file (kept in your records, not printed). Tap to enlarge.</span></div>` : "";
   const single = sellers.length === 1, duo = sellers.length === 2 && !!sellers[0].logo && !!sellers[1].logo;
   const wm = cfg().watermark !== false && (single ? !!sellers[0].logo : duo), sw = wm && duo ? splitWm(sellers) : null, wmUrl = !wm ? "" : single ? imgSrc(sellers[0].logo) : sw.url;
-  const status = o.status === "void" ? "" : `<div class="slip-status"><span>Status</span>${o.fulfilledAt ? `<span class="done">Fulfilled ${fmtDateTime(o.fulfilledAt)}</span>` : bal ? `<span class="todo">Balance due, to fulfill</span>` : `<span class="todo">Paid, to fulfill</span>`}</div>`;
+  const status = o.status === "void" ? "" : `<div class="slip-status"><span>Status</span>${o.fulfilledAt ? `<span class="done">Fulfilled ${fmtDateTime(o.fulfilledAt)}${bal ? ", on credit" : ""}</span>` : bal ? `<span class="todo">Balance due, to fulfill</span>` : `<span class="todo">Paid, to fulfill</span>`}</div>`;
   return `<div class="slip ${wm ? "wm" : ""}" ${sw ? `data-wm="${sw.k}"` : ""} ${wmUrl ? `style="--wm:url('${esc(wmUrl)}')"` : ""}>
     ${o.status === "void" ? `<div class="stamp">Voided</div>` : ""}
     ${cfg().eventName ? `<div class="slip-event">${esc(cfg().eventName)}</div>` : ""}
     <div class="slip-shop">${esc(slipBrand(o))}</div>
     <div class="slip-kind"><b class="slip-doc">${esc(custDoc().toUpperCase())}</b>${CUST_NOTE}</div>
-    ${o.call ? `<div class="slip-call"><span>${esc(callHead(o))}</span><b class="num">#${o.call}</b></div>` : ""}
+    ${o.call ? `<div class="slip-call"><span>${esc(callHead(o))}</span><b class="num">${o.call}</b></div>` : ""}
     <hr>
     <div class="slip-meta"><strong>Order ${esc(o.no)}</strong><span>${fmtDateTime(o.createdAt)}</span></div>
     ${o.customer ? `<div class="slip-for">For ${esc(o.customer)}</div>` : ""}
@@ -2338,7 +2355,7 @@ function slipText(o){
   const by = slipBy(o), sellers = orderSellers(o), L = [];
   if (cfg().eventName) L.push(cfg().eventName);
   L.push(slipBrand(o), custDoc().toUpperCase(), CUST_NOTE);
-  if (o.call) L.push(callHead(o) + " #" + o.call);
+  if (o.call) L.push(callHead(o) + " " + o.call);
   L.push(`Order ${o.no}`, fmtDateTime(o.createdAt));
   if (o.customer) L.push("For " + o.customer);
   if (o.preorder) L.push("Pickup: " + fmtPickup(o.preorder.pickupAt));
@@ -2383,7 +2400,7 @@ async function slipCanvas(o, opts){
     const bh = L(98), bw = Math.min(W - 2 * P, L(236)), top = y + L(16), x0 = (W - bw) / 2;
     ops.push(c => { c.strokeStyle = INK; c.lineWidth = thermal ? 4 : 2.5; c.strokeRect(x0, top, bw, bh); c.textAlign = "center";
       c.font = f(700, 13); c.fillStyle = MUTED; c.fillText(callHead(o, isM), W / 2, top + L(23));
-      c.font = f(800, 60); c.fillStyle = INK; c.fillText("#" + o.call, W / 2, top + L(82)); });
+      c.font = f(800, 60); c.fillStyle = INK; c.fillText((isM ? "#" : "") + o.call, W / 2, top + L(82)); });
     y = top + bh;
   };
   const isM = opts.copyType === "merchant", isC = opts.copyType === "customer";
@@ -2625,7 +2642,7 @@ async function eodCanvas(dayTs, size){
   Object.entries(d.acct).sort((a, b) => a[0] === "Cash" ? -1 : 1).forEach(([n, a]) => row(n, peso(a)));
   row("Total received", peso(d.received), true);
   if (d.deposits) row("of which deposits", peso(d.deposits)); if (d.balancesIn) row("of which balances paid", peso(d.balancesIn));
-  if (d.owed) row("Pre-order balances due", peso(d.owed));
+  if (d.owed) row("Still owed (unpaid)", peso(d.owed));
   const itemRows = list => Object.entries(list).sort((a, b) => b[1].qty - a[1].qty).forEach(([n, x]) => {
     wrap(x.qty + " × " + n, f(500, 15), pg.W - 2 * pg.P - L(90)).forEach((ln, i) => { pg.gap(22); if (i === 0) pg.pair(ln, peso(x.amt), f(500, 15)); else pg.text(ln, f(500, 15)); }); });
   pg.gap(16); pg.rule(); pg.gap(26); pg.text(multi ? "Items sold, by seller" : "Items sold", f(700, 16));
@@ -2733,7 +2750,7 @@ async function shareSlip(o, toPrinter){
 async function fulfillOrder(o){
   const cur = S.orders[o.id] || o;
   if (cur.fulfilledAt || cur.status === "void") return cur;
-  if (orderBalance(cur)) { toast("Collect the balance first.", "bad"); return null; }
+  if (orderBalance(cur) && !cur.credit) { toast("Collect the balance first.", "bad"); return null; }
   const upd = Object.assign({}, cur, {fulfilledAt: Date.now()});
   /* A frozen picture of the slip is only kept when printing is on; otherwise the receipt is redrawn from the order whenever it's opened (keeps each order about 1 KB) */
   if (printOn()) try {
@@ -2761,14 +2778,16 @@ function showSlip(o, fresh){
   openModal(mHead(fresh ? "Payment confirmed" : "Order " + esc(o.no)) + `<div class="m-body">${slipHTML(o)}
     ${live && orderBalance(o) ? `<div class="due"><span>Balance due</span><strong class="num">${peso(orderBalance(o))}</strong></div>
       <div class="btn-row"><button class="btn banana" data-bal="cash">Collect balance: cash</button><button class="btn teal" data-bal="qr">Collect balance: digital</button></div>` : ""}
-    ${live && !o.fulfilledAt ? `<div class="btn-row">${printOn() ? `<button class="btn ghost" data-print>${o.printCount ? "Reprint slip" : "Print slip"}</button>` : ""}<button class="btn teal" data-kitchen="${esc(o.id)}">${kitchenLabel(o)}</button><button class="btn banana" data-fulfill ${orderBalance(o) ? "disabled" : ""}>Mark as fulfilled</button></div>
-      ${orderBalance(o) ? `<p class="hint">Collect the balance before handing the order over.</p>` : ""}
+    ${live && !o.fulfilledAt ? `<div class="btn-row">${printOn() ? `<button class="btn ghost" data-print>${o.printCount ? "Reprint slip" : "Print slip"}</button>` : ""}<button class="btn teal" data-kitchen="${esc(o.id)}">${kitchenLabel(o)}</button><button class="btn banana" data-fulfill ${orderBalance(o) && !o.credit ? "disabled" : ""}>Mark as fulfilled</button></div>
+      ${orderBalance(o) && !o.credit ? `<p class="hint">Collect the balance before handing the order over.</p>` : ""}
       <p class="hint">${printOn() ? `Print the slip (an order slip with packing checkboxes for the packers, and the ${custDoc().toLowerCase()} to hand over), then tap “Mark as fulfilled” once the order is boxed and handed over. A copy of the slip is saved with the order.` : `Tell the customer their number (#${o.call || o.no}). “Send to kitchen” shares what to make to your team chat, and it’s listed under Prep until you tap “Mark as fulfilled” once it’s handed over.`}</p>` : ""}
     ${live && o.fulfilledAt ? `<div class="btn-row">${o.slip ? `<button class="btn ghost" data-viewslip>View saved slip</button>` : ""}${printOn() ? `<button class="btn ghost" data-print>Reprint slip</button>` : ""}<button class="btn ghost" data-unfulfill>Undo fulfilled</button></div>` : ""}
     <div class="btn-row">
       <button class="btn ghost" data-copy>Copy as text</button>
       <button class="btn ghost" data-saveimg>Save image</button>
       ${canShareFiles ? `<button class="btn ghost" data-share>Share</button>` : ""}
+      ${live ? `<button class="btn ghost" data-pfix>Correct price</button>` : ""}
+      ${live && orderPaid(o) > 0 ? `<button class="btn ghost" data-credit>On credit (utang)</button>` : ""}
       ${!fresh && live ? `<button class="btn ghost" data-void style="color:var(--bad)">Void order</button>` : ""}
       <button class="btn ink" data-close>${fresh ? "Next order" : "Done"}</button>
     </div></div>`, {onMount(m){
@@ -2778,6 +2797,8 @@ function showSlip(o, fresh){
         const kb = e.target.closest("[data-kitchen]"); if (kb) { sendKitchen(o); return; }
         if (e.target.closest("[data-copy]")) toast(await copyText(slipText(o)) ? "Slip copied. Paste it in Messenger or SMS." : "Couldn’t copy on this device.", "");
         if (e.target.closest("[data-void]")) openVoid(o);
+        if (e.target.closest("[data-pfix]")) openPriceFix(S.orders[o.id] || o);
+        if (e.target.closest("[data-credit]")) openCredit(S.orders[o.id] || o);
         if (e.target.closest("[data-saveimg]")) saveSlipImage(o);
         if (e.target.closest("[data-print]")) printSlip(o);
         if (e.target.closest("[data-share]")) shareSlip(o);
@@ -2876,7 +2897,7 @@ function viewPrep(){
   const ago = ts => { const m = Math.floor((now - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
   const cards = list.map(o => {
     const pre = o.preorder && o.preorder.pickupAt, late = !pre && now - o.createdAt >= 15 * 6e4, bal = orderBalance(o);
-    return `<article class="prep-card ${late ? "late" : ""}" aria-label="Order ${esc(String(o.call || o.no))}">
+    return `<article class="prep-card ${late ? "late" : ""} ${S.prepNew === o.id ? "fresh" : ""}" data-prep-id="${esc(o.id)}" aria-label="Order ${esc(String(o.call || o.no))}">
       <button type="button" class="prep-top" data-act="open-order" data-id="${esc(o.id)}" aria-label="Open order ${esc(String(o.call || o.no))}">
         <span class="prep-no num">#${esc(String(o.call || o.no))}</span>
         <span class="prep-when">${pre ? `<b>Pickup ${fmtTime(o.preorder.pickupAt)}</b>Pre-order` : `<b>${ago(o.createdAt)}</b>${fmtTime(o.createdAt)}`}</span></button>
@@ -2899,7 +2920,8 @@ function viewPrep(){
 function viewOrders(){
   const k = S.ui.ordDate, f = S.ui.ordFilter, q = S.ui.q.trim().toLowerCase();
   const openPre = orderList().filter(o => o.preorder && o.status !== "void" && !o.fulfilledAt).sort((a, b) => (a.preorder.pickupAt || 0) - (b.preorder.pickupAt || 0));
-  let list = f === "pre" ? openPre : orderList().filter(o => o.day === k);
+  const unpaid = orderList().filter(o => o.status !== "void" && orderBalance(o) > 0 && !(o.preorder && !o.fulfilledAt)).sort((a, b) => a.createdAt - b.createdAt);
+  let list = f === "pre" ? openPre : f === "owed" ? unpaid : orderList().filter(o => o.day === k);
   const paid = orderList().filter(o => o.day === k && o.status !== "void");
   if (f === "cash") list = list.filter(o => o.status !== "void" && orderPays(o).some(x => x.method === "cash"));
   if (f === "qr") list = list.filter(o => o.status !== "void" && orderPays(o).some(x => x.method === "qr"));
@@ -2908,19 +2930,19 @@ function viewOrders(){
   if (q) list = list.filter(o => [o.no, o.call ? "#" + o.call : "", o.customer, o.qrRef, o.note].concat(o.items.map(i => i.name)).join(" ").toLowerCase().includes(q));
   const sum = paid.reduce((a, o) => a + orderNet(o), 0);
   const todo = paid.filter(o => !o.fulfilledAt).length;
-  const seg = [["all", "All"], ["todo", `To fulfill${todo ? " (" + todo + ")" : ""}`], ["pre", `Pre-orders${openPre.length ? " (" + openPre.length + ")" : ""}`], ["cash", "Cash"], ["qr", "Digital"], ["void", "Voided"]].map(([v, l]) =>
+  const seg = [["all", "All"], ["todo", `To fulfill${todo ? " (" + todo + ")" : ""}`], ["pre", `Pre-orders${openPre.length ? " (" + openPre.length + ")" : ""}`], ["owed", `Unpaid${unpaid.length ? " (" + unpaid.length + ")" : ""}`], ["cash", "Cash"], ["qr", "Digital"], ["void", "Voided"]].map(([v, l]) =>
     `<button data-act="ofilter" data-v="${v}" aria-pressed="${f === v}">${l}</button>`).join("");
   return `<section class="page">
     <div class="page-head"><h1>Orders</h1><div class="seg" role="group" aria-label="Filter">${seg}</div></div>
     <div class="toolbar"><input type="date" id="o-date" value="${k}" aria-label="Day"><input class="grow" id="o-q" value="${esc(S.ui.q)}" placeholder="Search customer, item or reference" autocomplete="off"></div>
-    <p class="summary">${f === "pre" ? `${plural(openPre.length, "open pre-order")}, soonest pickup first. Balances still due: ${peso(openPre.reduce((a, o) => a + orderBalance(o), 0))}.` : `${fmtDate(new Date(k + "T00:00").getTime())}: ${plural(paid.length, "paid order")}, ${peso(sum)} in sales${todo ? `, ${todo} still to fulfill` : ""}.`}</p>
+    <p class="summary">${f === "owed" ? (unpaid.length ? `${plural(unpaid.length, "order")} not fully paid (on credit), oldest first: ${peso(unpaid.reduce((a, o) => a + orderBalance(o), 0))} still owed. Open one and use Collect balance when they pay.` : "Nobody owes anything right now.") : f === "pre" ? `${plural(openPre.length, "open pre-order")}, soonest pickup first. Balances still due: ${peso(openPre.reduce((a, o) => a + orderBalance(o), 0))}.` : `${fmtDate(new Date(k + "T00:00").getTime())}: ${plural(paid.length, "paid order")}, ${peso(sum)} in sales${todo ? `, ${todo} still to fulfill` : ""}.`}</p>
     ${S.role === "expeditor" && cfg().expClose !== false ? `<div style="margin-bottom:12px"><button class="btn banana" data-act="close-day">Close the day: count cash and ${printOn() ? "print" : "see"} the report</button></div>` : ""}
     ${list.length ? `<div class="list">${list.map(o => `<button class="orow ${o.status === "void" ? "void" : ""}" data-act="open-order" data-id="${esc(o.id)}">
         <span class="o-no">${o.call ? `#${o.call}<small>${esc(o.no)}</small>` : "#" + esc(o.no)}</span><span class="o-time">${fmtTime(o.createdAt)}</span>
-        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>${o.kitchenAt ? ", sent to kitchen" : ""}`}${o.status !== "void" && orderPays(o).some(x => x.method === "qr" && !x.qrRef) ? ", no ref. no." : ""}${orderBalance(o) ? `, <span class="ful-todo">balance ${peso(orderBalance(o))}</span>` : ""}</small></span>
-        <span class="pill ${o.status === "void" ? "void" : o.method === "split" ? "qr" : o.method}">${o.status === "void" ? "Voided" : o.method === "cash" ? "Cash" : o.method === "split" ? "Cash + " + esc(qrName(o)) : esc(qrName(o))}</span>
+        <span class="o-who">${esc(o.customer || "Walk-in")}<small>${plural(o.items.reduce((a, i) => a + i.qty, 0), "item")}${o.preorder ? `, pickup ${esc(fmtPickup(o.preorder.pickupAt))}` : ""}${o.status === "void" ? "" : o.fulfilledAt ? `, <span class="ful-done">fulfilled</span>` : `, <span class="ful-todo">to fulfill</span>${o.kitchenAt ? ", sent to kitchen" : ""}`}${o.status !== "void" && orderPays(o).some(x => x.method === "qr" && !x.qrRef && !x.fix) ? ", no ref. no." : ""}${orderBalance(o) ? `, <span class="ful-todo">${o.credit ? "owes" : "balance"} ${peso(orderBalance(o))}</span>` : ""}${f === "owed" ? `, ${fmtDate(o.createdAt)}` : ""}</small></span>
+        <span class="pill ${o.status === "void" ? "void" : o.credit && orderBalance(o) ? "credit" : o.method === "split" ? "qr" : o.method}">${o.status === "void" ? "Voided" : o.credit && orderBalance(o) ? "On credit" : o.method === "cash" ? "Cash" : o.method === "split" ? "Cash + " + esc(qrName(o)) : esc(qrName(o))}</span>
         <strong class="num">${peso(o.total)}</strong></button>`).join("")}</div>`
-      : `<div class="empty">${q || f !== "all" ? "No orders match this filter." : "No orders on this day."}</div>`}
+      : f === "owed" ? "" : `<div class="empty">${q || f !== "all" ? "No orders match this filter." : "No orders on this day."}</div>`}
   </section>`;
 }
 
@@ -3006,7 +3028,7 @@ function viewDash(){
         <div class="split">${received ? `<div class="s-cash" style="width:${cashAmt / received * 100}%"></div><div class="s-qr" style="width:${qrAmt / received * 100}%"></div>` : ""}</div>
         <div class="legend">${Object.keys(byAcct).length ? Object.entries(byAcct).sort((a, b) => a[0] === "Cash" ? -1 : b[0] === "Cash" ? 1 : b[1].amt - a[1].amt).map(([k, x]) => `<div><span><i style="background:${k === "Cash" ? "var(--banana)" : "var(--teal)"}"></i>${esc(k)} (${x.n})</span><b class="num">${peso(x.amt)}</b></div>`).join("") : `<p class="note">No payments yet.</p>`}</div>
         <p class="note" style="margin-top:8px">Money received in this period, including deposits and delivery fees.</p>
-        ${discGiven || fees || owed ? `<div style="margin-top:8px">${discGiven ? `<div class="mini"><span>Discounts given</span><b class="num">${peso(discGiven)}</b></div>` : ""}${fees ? `<div class="mini"><span>Delivery fees</span><b class="num">${peso(fees)}</b></div>` : ""}${owed ? `<div class="mini"><span>Pre-order balances still due</span><b class="num">${peso(owed)}</b></div>` : ""}</div>` : ""}</div>
+        ${discGiven || fees || owed ? `<div style="margin-top:8px">${discGiven ? `<div class="mini"><span>Discounts given</span><b class="num">${peso(discGiven)}</b></div>` : ""}${fees ? `<div class="mini"><span>Delivery fees</span><b class="num">${peso(fees)}</b></div>` : ""}${owed ? `<div class="mini"><span>Still owed (pre-orders and on credit)</span><b class="num">${peso(owed)}</b></div>` : ""}</div>` : ""}</div>
       ${pickupsToday.length ? `<div class="card c-12"><h2>Pickups today</h2>${pickupsToday.map(o => `<div class="mini"><span>${fmtTime(o.preorder.pickupAt)} · #${esc(o.no)} ${esc(o.customer || "")}</span><b class="num">${orderBalance(o) ? "Balance " + peso(orderBalance(o)) : "Paid"}</b></div>`).join("")}</div>` : ""}
       <div class="card c-6"><h2>Best sellers</h2>${best.length ? `<div class="best">${best.map(b => `<div class="best-row" style="--c:${catColor(b.cat)}"><span>${esc(b.name)}</span><span class="num"><b>${b.qty}</b> <small>sold, ${peso(b.amt)}</small></span><span class="track"><i style="width:${b.qty / maxQ * 100}%"></i></span></div>`).join("")}</div>` : `<div class="empty">No sales in this period yet.</div>`}</div>
       <div class="card c-6"><h2>Running low</h2>${watch.length ? watch.map(w => `<div class="mini"><span>${esc(w.name)}</span>${w.st <= 0 ? `<span class="pill out">Sold out</span>` : `<span class="pill low num">${w.st} left</span>`}</div>`).join("") : `<p class="note">Everything is well stocked.</p>`}
@@ -3181,6 +3203,105 @@ function openBarEdit(p){
       if (!(await pinOk())) return;
       const gone = S.products[p.id] || p; S.cart = S.cart.filter(l => l.id !== p.id); await removeDoc("products", p.id); await logAdd([{type: "deleted", pid: p.id, name: gone.name, from: stockOf(gone), to: 0, delta: -stockOf(gone)}]); closeModal(); toast("Pudding Bar deleted.");
     }; }
+  }});
+}
+/* On credit (utang): the customer took the order without paying, but a payment was recorded. Removes it so the order shows a balance due. */
+function openCredit(o){
+  const paid = orderPaid(o), pays = orderPays(o).filter(x => (Number(x.amount) || 0) > 0);
+  const how = pays.map(x => x.method === "cash" ? "cash" : (x.qrLabel || "digital")).filter((v, i, a) => a.indexOf(v) === i).join(" and ");
+  openModal(mHead("On credit (utang), order " + esc(String(o.call ? "#" + o.call : o.no))) + `<div class="m-body">
+    <p class="note">Use this when the customer took the order but hasn’t paid. The ${peso(paid)} recorded as paid (${esc(how)}) is removed from that day’s money received${S.closings[dayKey(o.createdAt)] ? " and cash count" : ""}, and the order shows a balance due. When they pay, open the order and use <b>Collect balance</b>.</p>
+    <label class="field"><span>Who owes it?</span><input id="cr-who" value="${esc(o.customer || "")}" placeholder="Customer’s name" autocomplete="off"></label>
+    <div class="field"><span>Amount not paid</span>${numField("amt", {prefix: "₱", decimals: true, value: "", placeholder: padFmt(String(paid)), label: "Amount not paid"})}</div>
+    <p class="hint">Leave it as is if nothing was paid. If they paid part of it, type what they still owe.</p>
+    ${padHTML()}
+    ${o.fulfilledAt ? "" : `<label class="check"><input type="checkbox" id="cr-ful" checked><span>They already took it: mark as fulfilled</span></label>`}
+    <button class="btn ink big" id="cr-go">Mark as on credit</button>
+    <button class="btn ghost" data-close>Cancel</button></div>`, {onMount(m){
+    const pad = attachPad(m, () => { const a = pad.raw("amt") === "" ? paid : round2(pad.num("amt")); const go = $("#cr-go", m); go.disabled = !(a > 0 && a <= paid); go.textContent = a > paid ? `Can’t be more than ${peso(paid)}` : `Mark ${peso(a)} as on credit`; });
+    $("#cr-go", m).textContent = `Mark ${peso(paid)} as on credit`;
+    $("#cr-go", m).onclick = async () => {
+      const who = $("#cr-who", m).value.trim(), amt = pad.raw("amt") === "" ? paid : round2(pad.num("amt"));
+      if (!who) { toast("Type who owes it, so you can follow up.", "bad"); $("#cr-who", m).focus(); return; }
+      if (!(amt > 0 && amt <= paid) || !(await pinOk())) return;
+      $("#cr-go", m).disabled = true;
+      const cur = S.orders[o.id] || o, list = orderPays(cur).slice(), rev = [];
+      let left = amt;
+      for (let i = list.length - 1; i >= 0 && left > 0.001; i--) {
+        const x = list[i], a = Number(x.amount) || 0; if (a <= 0) continue;
+        const take = round2(Math.min(a, left)); left = round2(left - take);
+        rev.push({amount: -take, method: x.method, at: x.at || cur.createdAt, kind: "credit", fix: true, cashReceived: null, change: null, qrRef: null, qrLabel: x.qrLabel || null, proof: null, refSource: null});
+      }
+      const upd = Object.assign({}, cur, {payments: list.concat(rev), customer: who, credit: {at: Date.now(), who, amount: amt}});
+      if (!cur.fulfilledAt && $("#cr-ful", m) && $("#cr-ful", m).checked) upd.fulfilledAt = Date.now();
+      const cashByDay = {};
+      rev.filter(x => x.method === "cash").forEach(x => { const k = dayKey(x.at); cashByDay[k] = round2((cashByDay[k] || 0) + x.amount); });
+      try {
+        await put("orders", cur.id, upd);
+        for (const k of Object.keys(cashByDay)) { const cl = S.closings[k]; if (!cl) continue; const exp = round2((Number(cl.expected) || 0) + cashByDay[k]);
+          await put("closings", k, Object.assign({}, cl, {cashSales: round2((Number(cl.cashSales) || 0) + cashByDay[k]), expected: exp, diff: round2((Number(cl.counted) || 0) - exp)})); }
+        await logAdd([{type: "payment", ref: cur.no, note: `On credit: ${who} owes ${peso(amt)} (recorded payment removed: ${rev.map(x => `${x.method === "cash" ? "cash" : x.qrLabel || "digital"} ${peso(-x.amount)}`).join(", ")})`}]);
+      } catch (e) { toast("Couldn’t save. Try again.", "bad"); $("#cr-go", m).disabled = false; return; }
+      toast(`${who} owes ${peso(amt)}. It’s listed under Orders → Unpaid.`, "ok");
+      showSlip(upd, false);
+    };
+  }});
+}
+/* Correct price: change what any line of a paid order cost, and record how the difference was settled */
+function openPriceFix(o){
+  const today = dayKey(Date.now()) === dayKey(o.createdAt), accts = qrList();
+  let how = "", when = "sale";
+  openModal(mHead("Correct price, order " + esc(String(o.call ? "#" + o.call : o.no))) + `<div class="m-body">
+    <p class="note">Tap a line and type the price the customer was really charged for one. Lines you don’t touch keep their price (shown in grey). Stock doesn’t change.</p>
+    <div class="pf-lines">${o.items.map((it, i) => `<div class="pf-line"><span><b>${it.qty} × ${esc(it.name)}</b><small>Now ${peso(it.price)} each</small></span>${numField("p" + i, {prefix: "₱", decimals: true, value: "", placeholder: padFmt(String(round2(it.price))), label: "New price each for " + it.name})}</div>`).join("")}</div>
+    ${padHTML()}
+    <div class="due pf-tot"><span>New total<small>Was ${peso(o.total)}</small></span><strong class="num" id="pf-tot">${peso(o.total)}</strong></div>
+    <div id="pf-how"></div>
+    <label class="field"><span>Reason (optional)</span><input id="pf-why" autocomplete="off" placeholder="e.g. Forgot the +₱20 mix-in"></label>
+    <button class="btn ink big" id="pf-go" disabled>No change yet</button>
+    <button class="btn ghost" data-close>Cancel</button></div>`, {onMount(m){
+    let pad = null;
+    const calc = () => {
+      const items = o.items.map((it, i) => { const raw = pad ? pad.raw("p" + i) : ""; return Object.assign({}, it, {price: raw === "" ? Number(it.price) || 0 : round2(pad.num("p" + i))}); });
+      const s = sumUp(items, o.orderDisc, o.fee); return {items, s, diff: round2(s.total - o.total)};
+    };
+    const draw = () => {
+      const {s, diff} = calc(), go = $("#pf-go", m), box = $("#pf-how", m);
+      $("#pf-tot", m).textContent = peso(s.total);
+      const up = diff > 0, bal = orderBalance(o);
+      const opts = diff === 0 ? [] : [["cash", up ? "Paid in cash" : "Gave back cash"]].concat(accts.map((q, i) => ["qr" + i, (up ? "Paid by " : "Refunded by ") + q.label]),
+        up ? [["due", "Not paid yet (balance due)"]] : bal >= -diff ? [["due", "Lower the balance due"]] : []);
+      if (!opts.some(x => x[0] === how)) how = opts.length ? opts[0][0] : "";
+      const showWhen = diff !== 0 && how !== "due" && !today;
+      box.innerHTML = diff === 0 ? "" : `<div class="field"><span>${up ? `The extra ${peso(diff)}` : `The ${peso(-diff)} difference`}</span><div class="seg" role="group" aria-label="How the difference was settled">${opts.map(([v, l]) => `<button type="button" data-pfh="${v}" aria-pressed="${v === how}">${esc(l)}</button>`).join("")}</div></div>
+        ${showWhen ? `<div class="field"><span>When</span><div class="seg" role="group" aria-label="When it was settled">${[["sale", "On the order’s day"], ["today", "Today"]].map(([v, l]) => `<button type="button" data-pfw="${v}" aria-pressed="${v === when}">${l}</button>`).join("")}</div></div>` : ""}`;
+      go.disabled = diff === 0;
+      go.textContent = diff === 0 ? "No change yet" : `Save correction (${diff > 0 ? "+" : "−"}${peso(Math.abs(diff))})`;
+    };
+    pad = attachPad(m, draw); draw();
+    m.addEventListener("click", e => {
+      const h = e.target.closest("[data-pfh]"); if (h) { how = h.dataset.pfh; draw(); }
+      const w = e.target.closest("[data-pfw]"); if (w) { when = w.dataset.pfw; draw(); }
+    });
+    $("#pf-go", m).onclick = async () => {
+      const {items, s, diff} = calc(); if (!diff || !(await pinOk())) return;
+      $("#pf-go", m).disabled = true;
+      const cur = S.orders[o.id] || o, why = $("#pf-why", m).value.trim();
+      const upd = Object.assign({}, cur, {items, gross: s.gross, lineDisc: s.lineDisc, orderDiscAmt: s.orderDisc, discount: s.discount, net: s.net, total: s.total});
+      const changes = o.items.map((it, i) => round2(it.price) !== round2(items[i].price) ? `${it.name}: ${peso(it.price)} → ${peso(items[i].price)}` : "").filter(Boolean).join("; ");
+      let settled = "balance due";
+      if (how !== "due") {
+        const qr = how.startsWith("qr"), acct = qr ? accts[Number(how.slice(2))] : null, at = !today && when === "today" ? Date.now() : cur.createdAt;
+        upd.payments = orderPays(cur).concat([{amount: diff, method: qr ? "qr" : "cash", at, kind: "full", fix: true, cashReceived: null, change: null, qrRef: null, qrLabel: acct ? acct.label : null, proof: null, refSource: qr ? "correction" : null}]);
+        settled = (diff > 0 ? "paid " : "refunded ") + (qr ? "by " + (acct ? acct.label : "digital") : "in cash");
+        if (!qr) { const k = dayKey(at), cl = S.closings[k]; if (cl) { const exp = round2((Number(cl.expected) || 0) + diff); await put("closings", k, Object.assign({}, cl, {cashSales: round2((Number(cl.cashSales) || 0) + diff), expected: exp, diff: round2((Number(cl.counted) || 0) - exp)})).catch(() => {}); } }
+      }
+      try { await put("orders", cur.id, upd); }
+      catch (e) { $("#pf-go", m).disabled = false; return; }
+      await logAdd([{type: "payment", ref: cur.no, note: `Price correction ${diff > 0 ? "+" : "−"}${peso(Math.abs(diff))}, ${settled}: ${changes}${why ? ". Reason: " + why : ""}`}]);
+      toast("Price corrected.", "ok");
+      showSlip(upd, false);
+    };
   }});
 }
 /* Orders rung up before a base had its extra charge: cups whose price still matches the old (no-extra) price */
@@ -3455,6 +3576,7 @@ function viewSettings(){
     <div class="card"><h2>Selling</h2>
       <div class="field"><span>Tapping an item that’s already in the order</span><div class="seg" role="group" aria-label="Second tap">${[["toggle", "Removes it"], ["add", "Adds one more"]].map(([v, l]) => `<button data-act="tapmode" data-v="${v}" aria-pressed="${(tapToggles() ? "toggle" : "add") === v}">${l}</button>`).join("")}</div></div>
       <p class="note">${tapToggles() ? "Use + and − in the current order to change how many. A removed item can be brought back with Undo for a few seconds." : "Each tap adds one more. Use − in the current order to take one away."}</p>
+      <label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-afterprep" ${c.afterPrep !== false ? "checked" : ""}><span>After payment, go straight to Prep (off: show the Payment confirmed screen)</span></label>
       <label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-kitchen" ${c.kitchenAuto === true ? "checked" : ""}><span>Open “Send to kitchen” right after each payment</span></label>
       ${OFFLINE && "wakeLock" in navigator ? `<label class="check toggle-row"><input type="checkbox" class="switch" role="switch" id="s-awake" ${c.keepAwake !== false ? "checked" : ""}><span>Keep the screen on while the app is open</span></label>` : ""}</div>
     <div class="card"><h2>Printing</h2>
@@ -3931,8 +4053,11 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.20.1 (December 2026)";
+const APP_VERSION = "1.23 (December 2026)";
 const CHANGES = [
+  ["1.23", "Dec 2026", ["The customer’s copy now says “YOUR CLAIM NO.” above the big number (no #)", "After payment the app goes straight to Prep, with the new order highlighted (switch back to the Payment confirmed screen in Settings → Selling)"]],
+  ["1.22", "Dec 2026", ["On credit (utang): mark an order as not paid even after it was recorded as paid; the money comes off that day’s report and cash count, and the order waits under Orders → Unpaid until you collect the balance"]],
+  ["1.21", "Dec 2026", ["Correct price on any order: change what a line cost and record the difference as paid (cash or digital), refunded, or a balance due; updates sales, the day’s cash count and History"]],
   ["1.20.1", "Dec 2026", ["Correct earlier orders: cups rung up before a base had its extra charge can be fixed in Stock → Pudding Bar (adds the difference as a payment and updates that day’s cash count)"]],
   ["1.20", "Dec 2026", ["Pudding Bar: nothing is pre-selected; tap a base and a mix-in yourself", "Pudding Bar bases can cost more than the cup price (e.g. Nutella or Matcha +₱20): set it in Stock → Pudding Bar → Edit on the base"]],
   ["1.19.1", "Dec 2026", ["Lighter orders: with printing off, fulfilling an order no longer stores a picture of the slip (the receipt is redrawn from the order whenever you open it), keeping the app fast and backups small"]],
@@ -4126,7 +4251,7 @@ $("#view").addEventListener("click", e => {
     case "ofilter": S.ui.ordFilter = el.dataset.v; render(); break;
     case "open-order": { const o = S.orders[id]; if (o) showSlip(o, false); break; }
     case "kitchen": { const o = S.orders[id]; if (o) sendKitchen(o); break; }
-    case "prep-done": { const o = S.orders[id]; if (!o) break; if (orderBalance(o)) { showSlip(o, false); break; } el.disabled = true; fulfillOrder(o).then(u => { if (u) toast(`#${u.call || u.no} done.`, "ok"); else el.disabled = false; }); break; }
+    case "prep-done": { const o = S.orders[id]; if (!o) break; if (orderBalance(o) && !o.credit) { showSlip(o, false); break; } el.disabled = true; fulfillOrder(o).then(u => { if (u) toast(`#${u.call || u.no} done.`, "ok"); else el.disabled = false; }); break; }
     case "period": S.ui.period = el.dataset.v; render(); break;
     case "close-day": openCloseDay(); break;
     case "eod": openEod(Date.now()); break;
@@ -4204,7 +4329,7 @@ $("#view").addEventListener("change", async e => {
   if (t.id === "o-date" && t.value) { S.ui.ordDate = t.value; render(); }
   if (t.id === "h-date" && t.value) { S.ui.hDate = t.value; render(); }
   if (t.id === "h-item") { S.ui.hItem = t.value; render(); }
-  const toggles = {"s-kitchen": ["kitchenAuto", "Send to kitchen after payment"], "s-print": ["printing", "Printing"], "s-awake": ["keepAwake", "Keep the screen on"], "s-checks": ["packChecks", "Packing checkboxes"], "s-wm": ["watermark", "Logo watermark"], "s-exp-restock": ["expRestock", "Expeditors can restock"], "s-exp-close": ["expClose", "Expeditors can close the day"]};
+  const toggles = {"s-afterprep": ["afterPrep", "After payment, go to Prep"], "s-kitchen": ["kitchenAuto", "Send to kitchen after payment"], "s-print": ["printing", "Printing"], "s-awake": ["keepAwake", "Keep the screen on"], "s-checks": ["packChecks", "Packing checkboxes"], "s-wm": ["watermark", "Logo watermark"], "s-exp-restock": ["expRestock", "Expeditors can restock"], "s-exp-close": ["expClose", "Expeditors can close the day"]};
   if (toggles[t.id]) {
     const [key, label] = toggles[t.id], want = t.checked;
     if (!(await pinOk())) { t.checked = !want; return; }
