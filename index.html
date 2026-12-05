@@ -462,6 +462,13 @@ label:has(> input[type="file"]){position:relative}
 .bar-part > .btn{align-self:flex-start}
 .bar-row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:8px 10px;background:var(--surface-2)}
 .bar-row .b-name{font-weight:650;min-width:0}
+.bar-row .b-name small{display:block;font-size:12.5px;font-weight:650;color:var(--muted)}
+.bar-fix{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--warn-soft);border-radius:12px;padding:10px 12px;font-weight:600}
+.fix-list{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto}
+.fix-row{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2)}
+.fix-row input{width:22px;height:22px;margin:2px 0 0}
+.fix-row small{display:block;color:var(--muted);font-size:13px}
+.fix-row .fix-add{font-weight:750;text-align:right;white-space:nowrap}
 .bar-row .p-stock{font-weight:750;font-size:18px;text-align:right;min-width:56px}
 .bar-row .p-stock small{display:block;font-size:12px;color:var(--muted);font-weight:500}
 .bar-row .acts{display:flex;gap:6px}
@@ -972,6 +979,8 @@ const lineMixes = l => ((l && l.addons) || []).map(a => a.id);
 const mixInCart = (id, mid) => S.cart.filter(x => x.id === id && lineMixes(x).includes(mid)).reduce((a, l) => a + l.qty, 0);
 /* Each mix-in after the first costs extra (set in Stock → Pudding Bar → Edit) */
 const barExtra = p => (p && p.extraMix != null && p.extraMix !== "") ? Number(p.extraMix) || 0 : 20;
+/* Some bases cost more than the cup price (e.g. Nutella or Matcha +₱20) */
+const baseExtra = v => Math.max(0, Number(v && v.extra) || 0);
 const mixTotal = p => (p.addons || []).reduce((a, x) => a + Math.max(0, Number(x.stock) || 0), 0);
 const barCups = p => Math.max(0, Math.min(stockOf(p), mixTotal(p)));
 const mixName = (p, a) => `${p.name} mix-in: ${a.label}`;
@@ -1565,7 +1574,7 @@ function viewSell(){
     l.name = itemLabel(p, v, l.addons);
     if (isBar(p)) {
       l.addons = l.addons.map((a, i) => Object.assign(a, {price: i ? barExtra(p) : 0}));
-      l.price = round2((Number(p.price) || 0) + barExtra(p) * Math.max(0, l.addons.length - 1)); l.name = itemLabel(p, v, l.addons);
+      l.price = round2((Number(p.price) || 0) + baseExtra(v) + barExtra(p) * Math.max(0, l.addons.length - 1)); l.name = itemLabel(p, v, l.addons);
       const mks = l.addons.map(a => "mix|" + l.id + "|" + a.id);
       if (rem[k] == null) rem[k] = stockOf(p, l.vid || null);
       mks.forEach((mk, i) => { if (rem[mk] == null) { const a = mixOf(p, l.addons[i].id); rem[mk] = a ? Number(a.stock) || 0 : 0; } });
@@ -1703,18 +1712,17 @@ function openChooser(p){
 /* Pudding Bar: pick one base and one mix-in */
 function openBarChooser(p){
   const bLeft = id => stockOf(p, id) - inCart(p.id, id), mLeft = id => (Number((mixOf(p, id) || {}).stock) || 0) - mixInCart(p.id, id);
-  const first = (p.addons || []).find(a => mLeft(a.id) > 0);
-  let vid = ((p.variants || []).find(v => bLeft(v.id) > 0) || {}).id || null, mids = first ? [first.id] : [], qty = 1;
+  let vid = null, mids = [], qty = 1;
   const price = round2(Number(p.price) || 0), extra = barExtra(p);
   openModal(mHead(esc(p.name)) + `<div class="m-body" id="ch"></div>`, {onMount(m){
     const draw = () => {
       const v = vid ? variantOf(p, vid) : null, ms = mids.map(id => mixOf(p, id)).filter(Boolean);
       const left = v && ms.length ? Math.min(bLeft(vid), ...ms.map(a => mLeft(a.id))) : 0;
       qty = Math.max(1, Math.min(qty, Math.max(1, left)));
-      const each = round2(price + extra * Math.max(0, ms.length - 1));
-      const bases = (p.variants || []).length ? `<div class="opt-grid">${p.variants.map(x => { const lf = bLeft(x.id); return `<button type="button" class="opt ${x.id === vid ? "on" : ""}" data-bb="${esc(x.id)}" aria-pressed="${x.id === vid}" ${lf <= 0 ? "disabled" : ""}><b>${esc(x.label)}</b><small>${lf <= 0 ? "Sold out" : lf + " left"}</small></button>`; }).join("")}</div>` : `<p class="note">None set up yet. Add them in Stock.</p>`;
+      const each = round2(price + baseExtra(v) + extra * Math.max(0, ms.length - 1));
+      const bases = (p.variants || []).length ? `<div class="opt-grid">${p.variants.map(x => { const lf = bLeft(x.id); return `<button type="button" class="opt ${x.id === vid ? "on" : ""}" data-bb="${esc(x.id)}" aria-pressed="${x.id === vid}" ${lf <= 0 ? "disabled" : ""}><b>${esc(x.label)}</b><small>${lf <= 0 ? "Sold out" : lf + " left"}${baseExtra(x) ? ` · +${peso(baseExtra(x))}` : ""}</small></button>`; }).join("")}</div>` : `<p class="note">None set up yet. Add them in Stock.</p>`;
       const mixes = (p.addons || []).length ? `<div class="opt-grid">${p.addons.map(x => { const i = mids.indexOf(x.id), on = i >= 0, lf = mLeft(x.id); return `<button type="button" class="opt ${on ? "on" : ""}" data-mx="${esc(x.id)}" aria-pressed="${on}" ${lf <= 0 && !on ? "disabled" : ""}><b>${esc(x.label)}</b><small>${lf <= 0 && !on ? "Sold out" : lf + " left"}${on ? (i === 0 ? " · included" : ` · +${peso(extra)}`) : ""}</small></button>`; }).join("")}</div>` : `<p class="note">None set up yet. Add them in Stock.</p>`;
-      $("#ch", m).innerHTML = `<p class="note">${peso(price)} per cup: one base and one mix-in. Each extra mix-in is +${peso(extra)}.</p>
+      $("#ch", m).innerHTML = `<p class="note">${peso(price)} per cup: one base and one mix-in.${(p.variants || []).some(baseExtra) ? " Some bases cost more (shown on the base)." : ""} Each extra mix-in is +${peso(extra)}.</p>
         <div class="field"><span>1. Base</span>${bases}</div>
         <div class="field"><span>2. Mix-ins (tap more for extras, tap again to take one off)</span>${mixes}</div>
         <div class="field"><span>How many cups</span><div class="stepper-row"><button type="button" class="stepbtn" data-q="-1" aria-label="One less">−</button><div class="numfield big num" style="cursor:default"><b>${qty}</b></div><button type="button" class="stepbtn" data-q="1" aria-label="One more">+</button></div></div>
@@ -2289,7 +2297,7 @@ function totalRows(o){ const r = []; if (o.discount || o.fee) { r.push(["Subtota
 function payRows(o){
   const pays = orderPays(o), split = pays.length > 1 || !!o.preorder, r = [];
   pays.forEach(x => {
-    const what = split ? (x.kind === "deposit" ? "Deposit" : x.kind === "balance" ? "Balance paid" : "Paid") : "";
+    const what = split ? (x.fix ? "Price correction" : x.kind === "deposit" ? "Deposit" : x.kind === "balance" ? "Balance paid" : "Paid") : "";
     if (x.method === "cash") { r.push([split ? `${what}, cash` : "Cash", peso(split ? x.amount : (x.cashReceived != null ? x.cashReceived : x.amount))]); if (!split || x.change) r.push(["Change", peso(x.change || 0)]); }
     else { r.push([split ? `${what}, ${x.qrLabel || "digital"}` : "Paid by", split ? peso(x.amount) : (x.qrLabel || "Digital")]); r.push(["Ref. No.", x.qrRef ? String(x.qrRef) : "Not recorded"]); }
   });
@@ -3126,10 +3134,11 @@ function barSection(bars, exp){
   if (!bars.length) return exp ? "" : title("Pudding Bar") + `<div class="card bar-card"><p class="note">Let customers build their own cup: one base and one mix-in, for one price per cup. It starts with ${BAR_BASES.join(", ")} as bases and ${BAR_MIXINS.join(", ")} as mix-ins, each with its own servings count. You can add more anytime.</p><div><button class="btn ink" data-act="bar-new">Set up the Pudding Bar</button></div></div>`;
   return bars.map(p => {
     const row = (o, kind) => { const st = Number(o.stock) || 0, low = st > 0 && st <= lowAt(p);
-      return `<div class="bar-row"><span class="b-name">${esc(o.label)}</span><span class="p-stock num ${st <= 0 ? "diff-bad" : ""}" style="${low ? "color:var(--warn)" : ""}">${st}<small>servings</small></span><span class="acts"><button class="btn banana sm" data-act="bar-restock" data-id="${esc(p.id)}" data-o="${esc(o.id)}">Restock</button>${exp ? "" : `<button class="btn ghost sm" data-act="bar-opt" data-id="${esc(p.id)}" data-k="${kind}" data-o="${esc(o.id)}">Edit</button>`}</span></div>`; };
+      return `<div class="bar-row"><span class="b-name">${esc(o.label)}${kind === "base" && baseExtra(o) ? `<small>+${peso(baseExtra(o))} on the cup price</small>` : ""}</span><span class="p-stock num ${st <= 0 ? "diff-bad" : ""}" style="${low ? "color:var(--warn)" : ""}">${st}<small>servings</small></span><span class="acts"><button class="btn banana sm" data-act="bar-restock" data-id="${esc(p.id)}" data-o="${esc(o.id)}">Restock</button>${exp ? "" : `<button class="btn ghost sm" data-act="bar-opt" data-id="${esc(p.id)}" data-k="${kind}" data-o="${esc(o.id)}">Edit</button>`}</span></div>`; };
     const part = (head, list, kind, add) => `<div class="bar-part"><h3>${head}</h3>${list.length ? list.map(o => row(o, kind)).join("") : `<p class="note">None yet.</p>`}${exp ? "" : `<button class="btn ghost sm" data-act="bar-opt" data-id="${esc(p.id)}" data-k="${kind}">${add}</button>`}</div>`;
     return title(p.name) + `<div class="card bar-card">
       <div class="bar-top"><span><b class="num">${peso(p.price)}</b> per cup, extra mix-ins +${peso(barExtra(p))} each${p.active === false ? ` <span class="pill hidden">Hidden</span>` : ""}<small>Enough for ${plural(barCups(p), "cup")} right now${hasVendors() ? `, sold by ${esc(vendorName(p.vendor))}` : ""}</small></span>${exp ? "" : `<button class="btn ghost sm" data-act="bar-edit" data-id="${esc(p.id)}">Edit</button>`}</div>
+      ${!exp && baseFixList().length ? (() => { const f = baseFixList(), add = round2(f.reduce((a, x) => a + x.add, 0)); return `<div class="bar-fix"><span>${plural(f.length, "earlier order")} had a higher-priced base at the old price (${peso(add)} not recorded).</span><button class="btn ink sm" data-act="bar-fix">Review and correct</button></div>`; })() : ""}
       <div class="bar-cols">${part("Bases", p.variants || [], "base", "Add a base")}${part("Mix-ins", p.addons || [], "mix", "Add a mix-in")}</div></div>`;
   }).join("");
 }
@@ -3158,7 +3167,7 @@ function openBarEdit(p){
       if (price === "") { toast("Enter the price per cup.", "bad"); pad.focus("price"); return; }
       if (!(await pinOk())) return;
       const old = p ? (S.products[p.id] || p) : null, id = old ? old.id : newId("p");
-      const variants = old ? (old.variants || []).map(v => Object.assign({}, v, {price})) : BAR_BASES.map(l => ({id: newId("v"), label: l, price, stock: 0}));
+      const variants = old ? (old.variants || []).map(v => Object.assign({}, v, {price: round2(price + baseExtra(v))})) : BAR_BASES.map(l => ({id: newId("v"), label: l, price, stock: 0}));
       const addons = old ? (old.addons || []).map(a => Object.assign({}, a)) : BAR_MIXINS.map(l => ({id: newId("m"), label: l, price: 0, stock: 0}));
       const extraMix = pad.raw("extra") === "" ? 20 : round2(pad.num("extra"));
       const data = Object.assign({}, old || {}, {id, kind: "bar", name, category: "Pudding Bar", price, extraMix, lowAt: vals.low, active: $("#ba", m).checked, sort: (old && old.sort) || Date.now(),
@@ -3174,6 +3183,71 @@ function openBarEdit(p){
     }; }
   }});
 }
+/* Orders rung up before a base had its extra charge: cups whose price still matches the old (no-extra) price */
+function baseFixList(){
+  const out = [];
+  orderList().forEach(o => {
+    if (o.status === "void") return;
+    const rows = [];
+    o.items.forEach((it, i) => {
+      const p = S.products[it.pid]; if (!isBar(p) || !it.vid || it.box) return;
+      const ex = baseExtra(variantOf(p, it.vid)); if (!ex) return;
+      const old = round2((Number(p.price) || 0) + barExtra(p) * Math.max(0, (it.addons || []).length - 1));
+      if (round2(Number(it.price) || 0) === old) rows.push({i, ex, from: old, to: round2(old + ex), qty: it.qty, name: it.name});
+    });
+    if (rows.length) {
+      const items = o.items.map((it, i) => { const r = rows.find(x => x.i === i); return r ? Object.assign({}, it, {price: r.to}) : it; });
+      const s = sumUp(items, o.orderDisc, o.fee), add = round2(s.total - o.total);
+      if (add > 0) out.push({o, rows, items, s, add});
+    }
+  });
+  return out.sort((a, b) => a.o.createdAt - b.o.createdAt);
+}
+function openBaseFix(){
+  const list = baseFixList(); if (!list.length) { toast("Nothing to correct."); return; }
+  const owes = x => x.o.preorder && orderBalance(x.o) > 0;
+  const how = x => { if (owes(x)) return "to the balance due"; const last = orderPays(x.o).slice(-1)[0] || {}; return last.method === "qr" ? (last.qrLabel || "digital") : "cash"; };
+  openModal(mHead("Correct earlier orders") + `<div class="m-body">
+    <p class="note">These cups were rung up before their base had its extra charge, so each order shows less than the customer paid. Correcting adds the difference to the order and records it as a payment made the same way as the rest of that order. Untick any order where the customer didn’t pay the extra.</p>
+    <div class="fix-list">${list.map((x, n) => `<label class="fix-row"><input type="checkbox" data-fix="${n}" checked>
+      <span><b>#${esc(String(x.o.call || x.o.no))}</b> · Order no. ${esc(x.o.no)}<small>${fmtDateTime(x.o.createdAt)}</small>${x.rows.map(r => `<small>${r.qty} × ${esc(r.name)}: ${peso(r.from)} → ${peso(r.to)}</small>`).join("")}</span>
+      <span class="fix-add">+${peso(x.add)}<small>${esc(how(x))}</small></span></label>`).join("")}</div>
+    <p class="note" id="fix-sum"></p>
+    <button class="btn ink big" id="fix-go">Correct orders</button>
+    <button class="btn ghost" data-close>Cancel</button></div>`, {onMount(m){
+    const picked = () => list.filter((x, n) => $(`[data-fix="${n}"]`, m).checked);
+    const sum = () => { const p = picked(), add = round2(p.reduce((a, x) => a + x.add, 0)); $("#fix-sum", m).textContent = p.length ? `Adds ${peso(add)} to sales across ${plural(p.length, "order")}.` : "Nothing selected."; $("#fix-go", m).disabled = !p.length; $("#fix-go", m).textContent = p.length ? `Correct ${plural(p.length, "order")}` : "Correct orders"; };
+    m.addEventListener("change", sum); sum();
+    $("#fix-go", m).onclick = async () => {
+      const p = picked(); if (!p.length || !(await pinOk())) return;
+      $("#fix-go", m).disabled = true;
+      const cashByDay = {}, logs = [];
+      try {
+        for (const x of p) {
+          const o = S.orders[x.o.id] || x.o, pays = orderPays(o).slice(), last = pays[pays.length - 1] || {method: "cash"};
+          const upd = Object.assign({}, o, {items: x.items, gross: x.s.gross, lineDisc: x.s.lineDisc, orderDiscAmt: x.s.orderDisc, discount: x.s.discount, net: x.s.net, total: x.s.total});
+          if (!owes(x)) {
+            const qr = last.method === "qr";
+            pays.push({amount: x.add, method: qr ? "qr" : "cash", at: o.createdAt, kind: o.preorder ? "balance" : "full", fix: true, cashReceived: null, change: null, qrRef: qr ? last.qrRef || null : null, qrLabel: qr ? last.qrLabel || null : null, proof: null, refSource: qr ? "correction" : null});
+            upd.payments = pays;
+            if (!qr) { const k = dayKey(o.createdAt); cashByDay[k] = round2((cashByDay[k] || 0) + x.add); }
+          }
+          await put("orders", o.id, upd);
+          logs.push({type: "payment", ref: o.no, note: `Price correction +${peso(x.add)} (${x.rows.map(r => r.name).join("; ")})`});
+        }
+        for (const k of Object.keys(cashByDay)) {
+          const cl = S.closings[k]; if (!cl) continue;
+          const exp = round2((Number(cl.expected) || 0) + cashByDay[k]);
+          await put("closings", k, Object.assign({}, cl, {cashSales: round2((Number(cl.cashSales) || 0) + cashByDay[k]), expected: exp, diff: round2((Number(cl.counted) || 0) - exp)}));
+          logs.push({type: "settings", note: `Cash count for ${k} updated after price corrections: expected +${peso(cashByDay[k])}`});
+        }
+        await logAdd(logs);
+      } catch (e) { toast("Not all orders could be corrected. Check the list again.", "bad"); render(); return; }
+      closeModal(); render();
+      toast(`${plural(p.length, "order")} corrected.`, "ok");
+    };
+  }});
+}
 /* Add or edit one base or mix-in: name and servings */
 function openBarOpt(p, kind, oid){
   if (!p) return;
@@ -3182,11 +3256,15 @@ function openBarOpt(p, kind, oid){
   openModal(mHead(isNew ? `Add a ${word}` : `Edit ${esc(o.label)}`) + `<div class="m-body">
     <label class="field"><span>${isMix ? "Mix-in" : "Base"} name</span><input id="on" value="${esc(o ? o.label : "")}" placeholder="${isMix ? "e.g. Ube crumble" : "e.g. Ube"}" ${isNew ? "autofocus" : ""}></label>
     <div class="field"><span>Servings in stock</span>${stepField("st", o ? Number(o.stock) || 0 : 0, "Servings in stock")}</div>
+    ${isMix ? "" : `<div class="field"><span>Extra charge for this base (added to the ${peso(p.price)} cup price)</span>${numField("bx", {prefix: "+₱", decimals: true, value: o && baseExtra(o) ? baseExtra(o) : "", label: "Extra charge for this base"})}</div>
+    <p class="hint">Leave empty for no extra. For example, 20 makes this base ${peso((Number(p.price) || 0) + 20)} per cup.</p>
+    ${padHTML()}`}
     <button class="btn ink big" id="save">${isNew ? `Add ${word}` : "Save changes"}</button>
     ${isNew ? "" : `<button class="btn ghost" id="del" style="color:var(--bad)">Remove this ${word}</button>`}
   </div>`, {onMount(m){
     const vals = {st: o ? Number(o.stock) || 0 : 0};
     bindSteppers(m, vals);
+    const pad = isMix ? null : attachPad(m);
     const nameOf = (pp, x) => isMix ? mixName(pp, x) : itemLabel(pp, x);
     $("#save", m).onclick = async () => {
       const label = $("#on", m).value.trim(), cur = S.products[p.id] || p, list = (cur[key] || []).map(x => Object.assign({}, x));
@@ -3195,11 +3273,15 @@ function openBarOpt(p, kind, oid){
       if (!(await pinOk())) return;
       const logs = [];
       let it = oid ? list.find(x => x.id === oid) : null;
-      if (!it) { it = isMix ? {id: newId("m"), label, price: 0, stock: vals.st} : {id: newId("v"), label, price: round2(Number(cur.price) || 0), stock: vals.st}; list.push(it); logs.push({type: "item", pid: cur.id, name: cur.name, note: `${isMix ? "Mix-in" : "Base"} added: ${label}`}); if (vals.st) logs.push({type: "adjust", pid: cur.id, vid: it.id, name: nameOf(cur, it), from: 0, to: vals.st, delta: vals.st}); }
+      const ex = pad && pad.raw("bx") !== "" ? Math.max(0, round2(pad.num("bx"))) : 0;
+      if (!it) { it = isMix ? {id: newId("m"), label, price: 0, stock: vals.st} : {id: newId("v"), label, price: round2((Number(cur.price) || 0) + ex), extra: ex, stock: vals.st};
+        if (!isMix && ex) logs.push({type: "item", pid: cur.id, name: cur.name, note: `Base ${label}: +${peso(ex)} on the cup price`}); list.push(it); logs.push({type: "item", pid: cur.id, name: cur.name, note: `${isMix ? "Mix-in" : "Base"} added: ${label}`}); if (vals.st) logs.push({type: "adjust", pid: cur.id, vid: it.id, name: nameOf(cur, it), from: 0, to: vals.st, delta: vals.st}); }
       else {
         const from = Number(it.stock) || 0;
         if (it.label !== label) logs.push({type: "item", pid: cur.id, name: cur.name, note: `${isMix ? "Mix-in" : "Base"} renamed: ${it.label} → ${label}`});
+        if (!isMix && baseExtra(it) !== ex) logs.push({type: "item", pid: cur.id, name: cur.name, note: `Base ${label}: extra ${peso(baseExtra(it))} → ${peso(ex)}`});
         it.label = label; it.stock = vals.st;
+        if (!isMix) { it.extra = ex; it.price = round2((Number(cur.price) || 0) + ex); }
         if (from !== vals.st) logs.push({type: "adjust", pid: cur.id, vid: it.id, name: nameOf(cur, it), from, to: vals.st, delta: vals.st - from});
       }
       const data = Object.assign({}, cur, {[key]: list}); data.stock = (data.variants || []).reduce((t, v) => t + (Number(v.stock) || 0), 0);
@@ -3849,8 +3931,10 @@ async function removeSeller(id){
 }
 
 /* ---------- app revisions ---------- */
-const APP_VERSION = "1.19.1 (December 2026)";
+const APP_VERSION = "1.20.1 (December 2026)";
 const CHANGES = [
+  ["1.20.1", "Dec 2026", ["Correct earlier orders: cups rung up before a base had its extra charge can be fixed in Stock → Pudding Bar (adds the difference as a payment and updates that day’s cash count)"]],
+  ["1.20", "Dec 2026", ["Pudding Bar: nothing is pre-selected; tap a base and a mix-in yourself", "Pudding Bar bases can cost more than the cup price (e.g. Nutella or Matcha +₱20): set it in Stock → Pudding Bar → Edit on the base"]],
   ["1.19.1", "Dec 2026", ["Lighter orders: with printing off, fulfilling an order no longer stores a picture of the slip (the receipt is redrawn from the order whenever you open it), keeping the app fast and backups small"]],
   ["1.19", "Dec 2026", ["Settings → Start fresh: clear test orders, payments, cash counts and History before real selling, with a backup file saved first"]],
   ["1.18.2", "Dec 2026", ["Digital payment: tick “No reference number” to confirm with only your own app check; the order shows “Ref. No.: Not recorded” and History notes it"]],
@@ -4051,6 +4135,7 @@ $("#view").addEventListener("click", e => {
     case "edit": openProduct(S.products[id]); break;
     case "restock": openRestock(S.products[id]); break;
     case "bar-new": openBarEdit(null); break;
+    case "bar-fix": openBaseFix(); break;
     case "box-new": openBoxEdit(null); break;
     case "box-edit": openBoxEdit(S.products[id]); break;
     case "bar-edit": openBarEdit(S.products[id]); break;
